@@ -252,7 +252,7 @@
 
         <div id="globalVoiceNoticeBanner" class="hidden mt-4 p-3 font-mono-code text-xs flex items-center justify-between gap-3" style="background: var(--yellow); color: var(--ink); border: var(--border-control);">
           <span id="globalVoiceNoticeText"></span>
-          <button type="button" id="closeGlobalVoiceNoticeBtn" class="btn-ink text-xs px-2.5 py-1">✕</button>
+          <button type="button" id="closeGlobalVoiceNoticeBtn" aria-label="Dismiss voice notice" class="btn-ink text-xs px-2.5 py-1">✕</button>
         </div>
 
         <!-- Inline Collapsible Meta Editor -->
@@ -1035,14 +1035,14 @@ We built a deterministic update to help teams ship faster. Taste is the differen
   </div>
 
   <!-- Universal Item Editor / Creator Modal -->
-  <div id="itemModal" class="proof-modal-backdrop hidden">
+  <div id="itemModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="proof-modal-backdrop hidden">
     <div class="proof-modal-sheet">
       <div class="proof-sheet-divider flex items-center justify-between gap-3">
         <div>
           <span id="modalSectionLabel" class="proof-meta-kicker proof-meta-kicker--cyan">SECTION</span>
           <h3 id="modalTitle" class="type-section text-xl">Edit Brand Item</h3>
         </div>
-        <button id="closeItemModalBtn" type="button" class="btn-proof text-xs font-mono-code">✕</button>
+        <button id="closeItemModalBtn" type="button" aria-label="Close modal" class="btn-proof text-xs font-mono-code">✕ Close</button>
       </div>
 
       <form id="itemModalForm" class="mt-4 space-y-4">
@@ -1087,14 +1087,14 @@ We built a deterministic update to help teams ship faster. Taste is the differen
   </div>
 
   <!-- Agent Context / MCP Export Modal -->
-  <div id="exportModal" class="proof-modal-backdrop hidden">
+  <div id="exportModal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle" class="proof-modal-backdrop hidden">
     <div class="proof-modal-sheet max-w-3xl flex flex-col">
       <div class="proof-sheet-divider flex items-center justify-between gap-3">
         <div>
           <span class="proof-meta-kicker proof-meta-kicker--cyan">Brand in Action // Agent Payload</span>
-          <h3 class="type-section text-2xl">Live Agent Context, CSS Tokens &amp; MCP Resource</h3>
+          <h3 id="exportModalTitle" class="type-section text-2xl">Live Agent Context, CSS Tokens &amp; MCP Resource</h3>
         </div>
-        <button id="closeExportModalBtn" type="button" class="btn-proof text-xs font-mono-code">✕</button>
+        <button id="closeExportModalBtn" type="button" aria-label="Close modal" class="btn-proof text-xs font-mono-code">✕ Close</button>
       </div>
 
       <div class="flex items-center gap-2 mt-2 flex-wrap">
@@ -1105,7 +1105,7 @@ We built a deterministic update to help teams ship faster. Taste is the differen
         <button data-export-tab="mcp" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">MCP JSON Resource</button>
       </div>
 
-      <pre id="exportCodeOutput" class="mt-4 flex-1"></pre>
+      <pre id="exportCodeOutput" class="export-code-pre mt-4 flex-1 whitespace-pre-wrap break-words overflow-y-auto"></pre>
 
       <div class="mt-4 pt-3 flex items-center justify-between gap-3 flex-wrap" style="border-top: var(--border-hair);">
         <span id="exportStatsLabel" class="font-mono-code text-xs" style="color: var(--graphite);"></span>
@@ -1121,8 +1121,11 @@ We built a deterministic update to help teams ship faster. Taste is the differen
     </div>
   </div>
 
-  <!-- Toast Banner -->
-  <div id="toastBanner" class="fixed bottom-4 right-4 z-50 hidden px-4 py-3 text-xs font-mono-code" style="background: var(--ink); color: var(--sheet); border: 0.125rem solid var(--yellow);"></div>
+  <!-- Toast Banner (supports 5s Undo action for rejected items) -->
+  <div id="toastBanner" role="status" aria-live="polite" class="fixed bottom-4 right-4 z-50 hidden px-4 py-3 text-xs font-mono-code flex items-center gap-3 flex-wrap" style="background: var(--ink); color: var(--sheet); border: 0.125rem solid var(--yellow);">
+    <span id="toastMessageText"></span>
+    <button id="toastUndoBtn" type="button" class="hidden btn-yellow text-xs font-mono-code px-2.5 py-1" style="min-height: 2rem;">Undo</button>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

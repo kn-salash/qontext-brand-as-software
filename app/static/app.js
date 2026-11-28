@@ -62,15 +62,39 @@
     ],
   };
 
-  function showToast(msg) {
+  let activeUndoHandler = null;
+
+  function showToast(msg, options = {}) {
     const el = document.getElementById("toastBanner");
     if (!el) return;
-    el.textContent = msg;
+    const msgSpan = document.getElementById("toastMessageText");
+    const undoBtn = document.getElementById("toastUndoBtn");
+    const durationMs = typeof options.durationMs === "number" ? options.durationMs : (options.onUndo ? 5000 : 2800);
+
+    if (msgSpan) {
+      msgSpan.textContent = msg;
+    } else {
+      el.textContent = msg;
+    }
+
+    if (undoBtn) {
+      if (typeof options.onUndo === "function") {
+        activeUndoHandler = options.onUndo;
+        undoBtn.textContent = options.undoLabel || "Undo";
+        undoBtn.classList.remove("hidden");
+      } else {
+        activeUndoHandler = null;
+        undoBtn.classList.add("hidden");
+      }
+    }
+
     el.classList.remove("hidden");
     clearTimeout(window.__toastTimer);
     window.__toastTimer = setTimeout(() => {
       el.classList.add("hidden");
-    }, 2800);
+      activeUndoHandler = null;
+      if (undoBtn) undoBtn.classList.add("hidden");
+    }, durationMs);
   }
 
   function escapeHtml(str) {
@@ -131,10 +155,12 @@
         </div>
         <button
           type="button"
+          data-reject-item="${section}:${item.id}"
           data-delete-item="${section}:${item.id}"
+          aria-label="Reject item"
           class="btn-magenta text-xs font-mono-code"
-          title="Delete item"
-        >✕</button>
+          title="Reject item"
+        >✕ Reject</button>
       </div>
     `;
   }
@@ -1412,6 +1438,52 @@
     }
   }
 
+  function computeExportCounts(payload, fallbackBrand) {
+    const c = (payload && payload.counts) || (payload && payload.brand_json && payload.brand_json.counts) || {};
+    const bj = (payload && payload.brand_json) || {};
+    const sys = (payload && payload.mcp_resource && payload.mcp_resource.system) || {};
+    const fb = fallbackBrand || {};
+
+    const countSection = (sec, countKey, acceptedKey) => {
+      if (typeof c[countKey] === "number" && c[countKey] > 0) return c[countKey];
+      if (typeof c[acceptedKey] === "number" && c[acceptedKey] > 0) return c[acceptedKey];
+      if (Array.isArray(bj[sec]) && bj[sec].length > 0) return bj[sec].length;
+      if (Array.isArray(sys[sec]) && sys[sec].length > 0) return sys[sec].length;
+      if (Array.isArray(fb[sec])) {
+        const nonRejected = fb[sec].filter((i) => i && i.status !== "rejected");
+        return nonRejected.length;
+      }
+      return Number(c[countKey] || c[acceptedKey] || 0);
+    };
+
+    const logos = countSection("logos", "logos", "accepted_logos");
+    const colors = countSection("colors", "colors", "accepted_colors");
+    const typography = countSection("typography", "typography", "accepted_typography");
+    const voice = countSection("voice", "voice", "accepted_voice");
+    const examples = countSection("examples", "examples", "accepted_examples");
+    const rules = countSection("rules", "rules", "accepted_rules");
+    const sumActive = logos + colors + typography + voice + examples + rules;
+    const totalItems =
+      typeof c.total_items === "number" && c.total_items > 0
+        ? c.total_items
+        : sumActive;
+
+    return {
+      total_items: totalItems,
+      logos,
+      colors,
+      typography,
+      voice,
+      examples,
+      rules,
+    };
+  }
+
+  function closeExportModal() {
+    const modal = document.getElementById("exportModal");
+    if (modal) modal.classList.add("hidden");
+  }
+
   function updateExportModalView() {
     if (!exportPayload) return;
     const out = document.getElementById("exportCodeOutput");
@@ -1437,9 +1509,9 @@
     } else {
       out.textContent = JSON.stringify(exportPayload.mcp_resource, null, 2);
     }
-    const c = exportPayload.counts || {};
+    const computed = computeExportCounts(exportPayload, currentBrand);
     document.getElementById("exportStatsLabel").textContent =
-      `${c.total_items || 0} total brand items (${c.accepted_logos || 0} logos, ${c.accepted_colors || 0} colours, ${c.accepted_typography || 0} type, ${c.accepted_voice || 0} voice, ${c.accepted_examples || 0} examples, ${c.accepted_rules || 0} rules)`;
+      `${computed.total_items} total brand items (${computed.logos} logos, ${computed.colors} colours, ${computed.typography} type, ${computed.voice} voice, ${computed.examples} examples, ${computed.rules} rules)`;
   }
 
   /* Proof sheet violation card:
@@ -2394,14 +2466,44 @@
         return;
       }
 
-      const delBtn = e.target.closest("[data-delete-item]");
+      const delBtn = e.target.closest("[data-reject-item], [data-delete-item]");
       if (delBtn) {
-        const [section, itemId] = delBtn.getAttribute("data-delete-item").split(":");
+        const attrVal = delBtn.getAttribute("data-reject-item") || delBtn.getAttribute("data-delete-item") || "";
+        const [section, itemId] = attrVal.split(":");
+        if (!section || !itemId) return;
+        const existingItem =
+          currentBrand && Array.isArray(currentBrand[section])
+            ? currentBrand[section].find((i) => i.id === itemId)
+            : null;
+        const itemLabel =
+          (existingItem &&
+            (existingItem.name ||
+              existingItem.pillar ||
+              existingItem.title ||
+              existingItem.role ||
+              existingItem.category)) ||
+          itemId;
+
         const res = await fetch(`/api/brand/${section}/${itemId}`, { method: "DELETE" });
         if (res.ok) {
           const data = await res.json();
           renderBrand(data.brand);
-          showToast(`Removed item from ${section}`);
+          showToast(`Rejected "${itemLabel}" from ${section}`, {
+            durationMs: 5000,
+            undoLabel: "Undo",
+            onUndo: async () => {
+              const undoRes = await fetch(`/api/brand/${section}/${itemId}/restore`, {
+                method: "POST",
+              });
+              if (undoRes.ok) {
+                const undoData = await undoRes.json();
+                renderBrand(undoData.brand);
+                showToast(`Restored "${itemLabel}" to ${section}`);
+              } else {
+                showToast("Could not undo rejection");
+              }
+            },
+          });
         }
         return;
       }
@@ -2497,9 +2599,51 @@
 
     // Export modal
     document.getElementById("openExportModalBtn").addEventListener("click", openExportModal);
-    document.getElementById("closeExportModalBtn").addEventListener("click", () => {
-      document.getElementById("exportModal").classList.add("hidden");
+    document.getElementById("closeExportModalBtn").addEventListener("click", closeExportModal);
+
+    // Toast 5s Undo button
+    const toastUndoBtn = document.getElementById("toastUndoBtn");
+    if (toastUndoBtn) {
+      toastUndoBtn.addEventListener("click", async () => {
+        const handler = activeUndoHandler;
+        activeUndoHandler = null;
+        toastUndoBtn.classList.add("hidden");
+        clearTimeout(window.__toastTimer);
+        if (typeof handler === "function") {
+          await handler();
+        }
+      });
+    }
+
+    // Close modals on Escape key or backdrop click
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" || e.key === "Esc") {
+        const itemModal = document.getElementById("itemModal");
+        const exportModal = document.getElementById("exportModal");
+        if (exportModal && !exportModal.classList.contains("hidden")) {
+          closeExportModal();
+        }
+        if (itemModal && !itemModal.classList.contains("hidden")) {
+          closeItemModal();
+        }
+      }
     });
+
+    ["itemModal", "exportModal"].forEach((modalId) => {
+      const modalEl = document.getElementById(modalId);
+      if (modalEl) {
+        modalEl.addEventListener("click", (e) => {
+          if (e.target === modalEl) {
+            if (modalId === "exportModal") {
+              closeExportModal();
+            } else {
+              closeItemModal();
+            }
+          }
+        });
+      }
+    });
+
     document.querySelectorAll(".export-tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeExportTab = btn.getAttribute("data-export-tab");

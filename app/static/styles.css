@@ -240,6 +240,60 @@ pre,
   flex-wrap: wrap;
 }
 
+.booth-preset-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* At 390px and narrow phone widths, stack header controls full-width so nothing clips */
+@media (max-width: 40rem) {
+  .booth-header {
+    padding: 0.625rem 1rem;
+  }
+
+  .booth-header-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.625rem;
+  }
+
+  .booth-brand-mark {
+    width: 100%;
+  }
+
+  .booth-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  .booth-toolbar > * {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .booth-toolbar > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+  }
+
+  .booth-toolbar select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .booth-toolbar > button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 /* Main Working Screen Grid */
 .booth-workspace {
   display: grid;
@@ -688,6 +742,17 @@ label.btn-proof:focus-within,
   max-height: 90dvh;
   overflow-y: auto;
   padding: 1.25rem;
+}
+
+#exportCodeOutput,
+.export-code-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 14rem;
+  max-height: 55dvh;
 }
 
 /* Scrollbar styling using only design tokens */

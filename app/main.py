@@ -4015,12 +4015,25 @@ def build_brand_json_payload(state: dict[str, Any]) -> dict[str, Any]:
         "examples": active["examples"],
         "rules": active["rules"],
         "counts": {
-            "accepted_logos": len([l for l in state.get("logos", []) if l.get("status") == "accepted"]),
-            "accepted_colors": len([c for c in state.get("colors", []) if c.get("status") == "accepted"]),
-            "accepted_typography": len([t for t in state.get("typography", []) if t.get("status") == "accepted"]),
-            "accepted_voice": len([v for v in state.get("voice", []) if v.get("status") == "accepted"]),
-            "accepted_examples": len([e for e in state.get("examples", []) if e.get("status") == "accepted"]),
-            "accepted_rules": len([r for r in state.get("rules", []) if r.get("status") == "accepted"]),
+            "logos": len(active["logos"]),
+            "colors": len(active["colors"]),
+            "typography": len(active["typography"]),
+            "voice": len(active["voice"]),
+            "examples": len(active["examples"]),
+            "rules": len(active["rules"]),
+            "accepted_logos": len([l for l in state.get("logos", []) if l.get("status") == "accepted"]) or len(active["logos"]),
+            "accepted_colors": len([c for c in state.get("colors", []) if c.get("status") == "accepted"]) or len(active["colors"]),
+            "accepted_typography": len([t for t in state.get("typography", []) if t.get("status") == "accepted"]) or len(active["typography"]),
+            "accepted_voice": len([v for v in state.get("voice", []) if v.get("status") == "accepted"]) or len(active["voice"]),
+            "accepted_examples": len([e for e in state.get("examples", []) if e.get("status") == "accepted"]) or len(active["examples"]),
+            "accepted_rules": len([r for r in state.get("rules", []) if r.get("status") == "accepted"]) or len(active["rules"]),
+            "proposed_logos": len([l for l in state.get("logos", []) if l.get("status") == "proposed"]),
+            "proposed_colors": len([c for c in state.get("colors", []) if c.get("status") == "proposed"]),
+            "proposed_typography": len([t for t in state.get("typography", []) if t.get("status") == "proposed"]),
+            "proposed_voice": len([v for v in state.get("voice", []) if v.get("status") == "proposed"]),
+            "proposed_examples": len([e for e in state.get("examples", []) if e.get("status") == "proposed"]),
+            "proposed_rules": len([r for r in state.get("rules", []) if r.get("status") == "proposed"]),
+            "total_active": sum(len(active[s]) for s in VALID_SECTIONS),
             "total_items": sum(len(state.get(s, [])) for s in VALID_SECTIONS),
         },
     }
@@ -6769,6 +6782,53 @@ def delete_section_item(section: str, item_id: str) -> dict[str, Any]:
     with STATE_LOCK:
         state = load_brand_state()
         items, item = _find_section_and_item(state, section, item_id)
+        idx = items.index(item)
+        removed_copy = copy.deepcopy(item)
         items.remove(item)
+        recently_rejected: dict[str, Any] = state.setdefault("recently_rejected", {})
+        recently_rejected[f"{section}:{item_id}"] = {
+            "section": section,
+            "index": idx,
+            "item": removed_copy,
+        }
         save_brand_state(state)
-        return {"deleted": item_id, "brand": state}
+        return {"deleted": item_id, "rejected_item": removed_copy, "index": idx, "brand": state}
+
+
+@app.post("/api/brand/{section}/{item_id}/reject")
+def reject_section_item(section: str, item_id: str) -> dict[str, Any]:
+    return delete_section_item(section, item_id)
+
+
+@app.post("/api/brand/{section}/{item_id}/restore")
+def restore_rejected_section_item(section: str, item_id: str) -> dict[str, Any]:
+    if section not in VALID_SECTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid section '{section}'. Must be one of {sorted(VALID_SECTIONS)}",
+        )
+    with STATE_LOCK:
+        state = load_brand_state()
+        items: list[dict[str, Any]] = state.setdefault(section, [])
+        existing = next((i for i in items if i.get("id") == item_id), None)
+        if existing is not None:
+            if existing.get("status") == "rejected":
+                existing["status"] = existing.get("previous_status") or "proposed"
+            save_brand_state(state)
+            return {"restored": item_id, "item": existing, "brand": state}
+
+        recently_rejected: dict[str, Any] = state.get("recently_rejected") or {}
+        entry = recently_rejected.pop(f"{section}:{item_id}", None)
+        if not entry or not isinstance(entry.get("item"), dict):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Rejected item '{item_id}' not found in section '{section}'",
+            )
+        restored_item = copy.deepcopy(entry["item"])
+        insert_idx = entry.get("index")
+        if isinstance(insert_idx, int) and 0 <= insert_idx <= len(items):
+            items.insert(insert_idx, restored_item)
+        else:
+            items.append(restored_item)
+        save_brand_state(state)
+        return {"restored": item_id, "item": restored_item, "brand": state}

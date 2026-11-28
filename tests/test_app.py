@@ -3570,3 +3570,121 @@ def test_qontext_22_launch_post_demo_fast_10s_gemini_cap_and_measured_34_to_100(
     assert gem_data["comparison"]["score_before"] == 34
     assert gem_data["comparison"]["score_after"] == 100
     assert gem_data["comparison"]["score_transition"] == "34 → 100"
+
+
+def test_qontext_13_export_counts_modal_close_reject_labels_undo_and_mobile_header(
+    client: TestClient,
+) -> None:
+    """
+    Verify QONTEXT-13:
+    1. Export counts: /api/brand/export and /brand.json compute accurate non-zero section counts
+       (logos, colours, typography, voice, examples, rules) even when a preset (like Linear or Stripe)
+       has items in 'proposed' state, and computeExportCounts in app.js renders real counts instead of
+       '12 total brand items (0 logos, 0 colours...)'.
+    2. Code panel pre-wrap: #exportCodeOutput has pre-wrap and overflow-y scroll without clipping.
+    3. Modal close & Escape: Escape key closes open modals (#itemModal and #exportModal), and modal close
+       buttons have aria-label="Close modal" with visible '✕ Close' label.
+    4. Reject button & 5s Undo toast: every card's reject button has aria-label="Reject item", and
+       rejecting an item shows a 5000ms Undo toast that restores the rejected item via
+       POST /api/brand/{section}/{item_id}/restore.
+    5. At 390px mobile width (@media (max-width: 40rem)), header controls (.booth-header-inner, .booth-toolbar)
+       stack vertically so nothing clips.
+    """
+    # 1. Verify export counts on Qontext (Default), Linear (12 proposed items), and Stripe (12 proposed items)
+    qontext_export = client.get("/api/brand/export").json()
+    q_counts = qontext_export["counts"]
+    assert q_counts["total_items"] == 21
+    assert q_counts["logos"] == 2
+    assert q_counts["colors"] == 3
+    assert q_counts["typography"] == 2
+    assert q_counts["voice"] == 2
+    assert q_counts["examples"] == 2
+    assert q_counts["rules"] == 2
+
+    # Load Linear preset (12 items, all initially proposed) -> export counts must NOT be 0
+    client.post("/api/presets/linear-app/load")
+    linear_export = client.get("/api/brand/export").json()
+    l_counts = linear_export["counts"]
+    assert l_counts["total_items"] == 12
+    assert l_counts["logos"] == 1
+    assert l_counts["colors"] == 4
+    assert l_counts["typography"] == 2
+    assert l_counts["voice"] == 2
+    assert l_counts["examples"] == 1
+    assert l_counts["rules"] == 2
+    assert l_counts["accepted_logos"] == 1
+    assert l_counts["accepted_colors"] == 4
+    assert l_counts["accepted_typography"] == 2
+    assert l_counts["accepted_voice"] == 2
+    assert l_counts["accepted_examples"] == 1
+    assert l_counts["accepted_rules"] == 2
+
+    # Load Stripe preset (12 items, all initially proposed) -> export counts must NOT be 0
+    client.post("/api/presets/stripe-com/load")
+    stripe_export = client.get("/api/brand/export").json()
+    s_counts = stripe_export["counts"]
+    assert s_counts["total_items"] == 12
+    assert s_counts["logos"] == 1
+    assert s_counts["colors"] == 4
+    assert s_counts["typography"] == 2
+    assert s_counts["voice"] == 2
+    assert s_counts["examples"] == 1
+    assert s_counts["rules"] == 2
+    assert s_counts["accepted_logos"] == 1
+    assert s_counts["accepted_colors"] == 4
+
+    # Reset back to Qontext preset
+    client.post("/api/brand/reset")
+
+    # 2. Test rejecting an item (DELETE or POST /reject) and undoing the reject via POST /restore
+    before_colors = client.get("/api/brand").json()["brand"]["colors"]
+    target_color = before_colors[1]  # col-2 Warm Alabaster at index 1
+    target_id = target_color["id"]
+    assert len(before_colors) == 5
+
+    del_resp = client.delete(f"/api/brand/colors/{target_id}")
+    assert del_resp.status_code == 200
+    after_del_colors = del_resp.json()["brand"]["colors"]
+    assert len(after_del_colors) == 4
+    assert all(c["id"] != target_id for c in after_del_colors)
+
+    # Undo reject -> restores item at its original position with all fields intact
+    restore_resp = client.post(f"/api/brand/colors/{target_id}/restore")
+    assert restore_resp.status_code == 200
+    restored_data = restore_resp.json()
+    assert restored_data["restored"] == target_id
+    assert restored_data["item"]["name"] == target_color["name"]
+    assert restored_data["item"]["hex"] == target_color["hex"]
+    restored_colors = restored_data["brand"]["colors"]
+    assert len(restored_colors) == 5
+    assert restored_colors[1]["id"] == target_id
+
+    # Also test POST /api/brand/{section}/{item_id}/reject alias + restore
+    reject_resp = client.post("/api/brand/logos/log-3/reject")
+    assert reject_resp.status_code == 200
+    assert all(l["id"] != "log-3" for l in reject_resp.json()["brand"]["logos"])
+    undo_logo_resp = client.post("/api/brand/logos/log-3/restore")
+    assert undo_logo_resp.status_code == 200
+    assert any(l["id"] == "log-3" for l in undo_logo_resp.json()["brand"]["logos"])
+
+    # Invalid section or unknown rejected item returns 400 / 404
+    assert client.post("/api/brand/invalid_sec/x/restore").status_code == 400
+    assert client.post("/api/brand/colors/nonexistent-id-999/restore").status_code == 404
+
+    # 3. Verify HTML, JS, and CSS for modal close, Escape handler, aria-label="Reject item", 5s Undo toast, pre-wrap code, and 390px header stacking
+    html_text = client.get("/").text
+    js_text = client.get("/static/app.js").text
+    css_text = client.get("/static/styles.css").text
+
+    assert 'aria-label="Close modal"' in html_text
+    assert 'id="toastUndoBtn"' in html_text
+    assert "whitespace-pre-wrap" in html_text
+    assert 'aria-label="Reject item"' in js_text
+    assert "computeExportCounts" in js_text
+    assert "durationMs: 5000" in js_text
+    assert 'e.key === "Escape"' in js_text
+    assert "/restore" in js_text
+    assert "#exportCodeOutput" in css_text
+    assert "white-space: pre-wrap" in css_text
+    assert "@media (max-width: 40rem)" in css_text
+    assert ".booth-toolbar" in css_text
