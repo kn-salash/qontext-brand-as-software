@@ -26,15 +26,15 @@ STATE_FILE = STATE_DIR / "brand_state.json"
 
 app = FastAPI(
     title="Qontext — Brand as Software",
-    description="Agent-driven brand onboarding and living design system platform",
-    version="0.2.0",
+    description="Agent-driven brand home, onboarding, and living design system platform",
+    version="0.3.0",
 )
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-VALID_SECTIONS = {"colors", "typography", "voice", "rules"}
+VALID_SECTIONS = {"logos", "colors", "typography", "voice", "examples", "rules"}
 VALID_STATUSES = {"proposed", "accepted", "rejected"}
 
 
@@ -52,26 +52,46 @@ class BrandMetaUpdate(BaseModel):
 
 
 class ItemUpdateRequest(BaseModel):
+    # Logos
     name: str | None = None
+    variant: str | None = None
+    svg: str | None = None
+    background: str | None = None
+    clearspace: str | None = None
+    # Colors
     hex: str | None = None
     role: str | None = None
     usage: str | None = None
     confidence: float | None = None
+    # Typography
     family: str | None = None
     fallback: str | None = None
     weight: str | None = None
     scale: str | None = None
+    # Voice
     pillar: str | None = None
     description: str | None = None
     example: str | None = None
+    # Examples
+    title: str | None = None
     category: str | None = None
+    snippet: str | None = None
+    # Rules
     do: str | None = None
     dont: str | None = None
+    # Shared across all items
+    agent_guidance: str | None = None
     status: str | None = None
 
 
 class BulkAcceptRequest(BaseModel):
     section: str | None = Field(default=None, description="Optional section to accept; if omitted, accepts all")
+
+
+class GuidanceEnhanceRequest(BaseModel):
+    section: str = Field(..., description="Brand section name (logos, colors, typography, voice, examples, rules)")
+    item_id: str = Field(..., description="ID of the item in that section")
+    context: str | None = Field(default=None, description="Optional extra instruction for sharpening agent guidance")
 
 
 def _load_seed_presets() -> list[dict[str, Any]]:
@@ -82,16 +102,77 @@ def _load_seed_presets() -> list[dict[str, Any]]:
     return data.get("presets", [])
 
 
+def _ensure_brand_sections(state: dict[str, Any]) -> dict[str, Any]:
+    """Ensure all required brand home sections and agent_guidance fields exist on state."""
+    presets = _load_seed_presets()
+    default_preset = presets[0] if presets else {}
+
+    for sec in VALID_SECTIONS:
+        if sec not in state or not isinstance(state[sec], list):
+            state[sec] = copy.deepcopy(default_preset.get(sec, []))
+        for item in state[sec]:
+            if not item.get("agent_guidance"):
+                item["agent_guidance"] = _synthesize_default_guidance(sec, item, state.get("company_name", "Brand"))
+            if item.get("status") not in VALID_STATUSES:
+                item["status"] = "accepted"
+    return state
+
+
+def _synthesize_default_guidance(section: str, item: dict[str, Any], company_name: str = "Brand") -> str:
+    if section == "logos":
+        variant = item.get("variant") or "Primary Mark"
+        clearspace = item.get("clearspace") or "16px minimum clearspace"
+        bg = item.get("background") or "#F7F5F0"
+        return (
+            f"Render the {variant} vector cleanly on {bg} surfaces with {clearspace}. "
+            "Never distort aspect ratio, recolor internal paths, or place over low-contrast imagery."
+        )
+    if section == "colors":
+        name = item.get("name") or "Brand Token"
+        hex_val = item.get("hex") or "#0B0C0E"
+        role = item.get("role") or "Surface / Accent"
+        return (
+            f"Bind {name} ({hex_val}) to '{role}' tokens. "
+            f"{item.get('usage', 'Maintain strict WCAG AA contrast against paired foregrounds.')}"
+        )
+    if section == "typography":
+        family = item.get("family") or "Inter"
+        role = item.get("role") or "UI Copy"
+        scale = item.get("scale") or "1rem / 1.5"
+        return (
+            f"Enforce '{family}' for {role} at scale ({scale}). "
+            "Never substitute unapproved system fonts or alter tracking rules."
+        )
+    if section == "voice":
+        pillar = item.get("pillar") or "Direct Clarity"
+        return (
+            f"Apply '{pillar}' across generated copy: {item.get('description', 'write with concrete precision')}. "
+            f"Benchmark tone against: \"{item.get('example', '')}\""
+        )
+    if section == "examples":
+        title = item.get("title") or "Exemplar Pattern"
+        category = item.get("category") or "UI Pattern"
+        return (
+            f"Use '{title}' ({category}) as the structural reference for layout, token pairing, and voice cadence."
+        )
+    if section == "rules":
+        cat = item.get("category") or "Guardrail"
+        return (
+            f"Enforce [{cat}] before emitting output: verify '{item.get('do', '')}' and reject patterns matching '{item.get('dont', '')}'."
+        )
+    return f"Follow {company_name} brand system conventions strictly."
+
+
 def _default_brand_state() -> dict[str, Any]:
     presets = _load_seed_presets()
     if presets:
         initial = copy.deepcopy(presets[0])
         initial["onboarding_source"] = "seed"
         initial["agent_steps"] = [
-            "Loaded Qontext reference brand system from seed",
-            "Ready for URL onboarding or item-by-item refinement",
+            "Loaded Qontext reference brand home (logos, colours, typography, voice, examples, guardrails)",
+            "Ready for direct editing, preset switching, or URL onboarding",
         ]
-        return initial
+        return _ensure_brand_sections(initial)
     return {
         "id": "default",
         "url": "https://qontext.ai",
@@ -100,9 +181,11 @@ def _default_brand_state() -> dict[str, Any]:
         "summary": "Living brand and design system for humans and AI agents.",
         "onboarding_source": "seed",
         "agent_steps": [],
+        "logos": [],
         "colors": [],
         "typography": [],
         "voice": [],
+        "examples": [],
         "rules": [],
     }
 
@@ -112,7 +195,8 @@ def load_brand_state() -> dict[str, Any]:
     if STATE_FILE.exists():
         try:
             with STATE_FILE.open("r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            return _ensure_brand_sections(data)
         except Exception:
             pass
     state = _default_brand_state()
@@ -122,6 +206,7 @@ def load_brand_state() -> dict[str, Any]:
 
 def save_brand_state(state: dict[str, Any]) -> dict[str, Any]:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_brand_sections(state)
     with STATE_FILE.open("w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
     return state
@@ -134,7 +219,7 @@ def normalize_url(raw_url: str) -> str:
     if not re.match(r"^https?://", cleaned, re.IGNORECASE):
         cleaned = "https://" + cleaned
     parsed = urlparse(cleaned)
-    if not parsed.netloc or "." not in parsed.netloc and parsed.hostname != "localhost":
+    if not parsed.netloc or ("." not in parsed.netloc and parsed.hostname != "localhost"):
         raise ValueError("Please enter a valid website URL (e.g. https://stripe.com)")
     return cleaned
 
@@ -243,84 +328,205 @@ def _extract_json_block(raw_text: str) -> dict[str, Any]:
     return json.loads(cleaned)
 
 
+def _generate_brand_monogram_svg(letter: str, bg_hex: str, fg_hex: str, accent_hex: str) -> str:
+    safe_letter = html.escape((letter or "Q")[0].upper())
+    return (
+        f'<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        f'<rect x="6" y="6" width="52" height="52" rx="14" fill="{bg_hex}"/>'
+        f'<text x="30" y="42" text-anchor="middle" fill="{fg_hex}" font-family="system-ui, sans-serif" font-weight="700" font-size="28">{safe_letter}</text>'
+        f'<circle cx="46" cy="18" r="5" fill="{accent_hex}"/>'
+        f"</svg>"
+    )
+
+
 def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, steps: list[str]) -> dict[str, Any]:
     parsed = urlparse(url)
     host = (parsed.hostname or "brand.com").replace("www.", "")
     default_company = host.split(".")[0].replace("-", " ").title()
+    company_name = str(payload.get("company_name") or default_company)
 
     colors = []
     for idx, c in enumerate(payload.get("colors", [])[:6], start=1):
         hex_val = str(c.get("hex", "#0B0C0E")).strip().upper()
         if not re.match(r"^#[0-9A-F]{6}$", hex_val):
             hex_val = "#0B0C0E"
-        colors.append(
-            {
-                "id": str(c.get("id") or f"col-{uuid.uuid4().hex[:6]}-{idx}"),
-                "name": str(c.get("name") or f"Brand Swatch {idx}"),
-                "hex": hex_val,
-                "role": str(c.get("role") or "Brand Token"),
-                "usage": str(c.get("usage") or "Apply consistently across surfaces and components."),
-                "confidence": float(c.get("confidence", 0.92)),
-                "status": c.get("status") if c.get("status") in VALID_STATUSES else "proposed",
+        item = {
+            "id": str(c.get("id") or f"col-{uuid.uuid4().hex[:6]}-{idx}"),
+            "name": str(c.get("name") or f"Brand Swatch {idx}"),
+            "hex": hex_val,
+            "role": str(c.get("role") or "Brand Token"),
+            "usage": str(c.get("usage") or "Apply consistently across surfaces and components."),
+            "agent_guidance": str(c.get("agent_guidance") or ""),
+            "confidence": float(c.get("confidence", 0.92)),
+            "status": c.get("status") if c.get("status") in VALID_STATUSES else "proposed",
+        }
+        if not item["agent_guidance"]:
+            item["agent_guidance"] = _synthesize_default_guidance("colors", item, company_name)
+        colors.append(item)
+
+    primary_dark = colors[0]["hex"] if colors else "#0B0C0E"
+    primary_light = colors[1]["hex"] if len(colors) > 1 else "#F7F5F0"
+    primary_accent = colors[2]["hex"] if len(colors) > 2 else "#FF4F1F"
+
+    raw_logos = payload.get("logos", [])
+    logos = []
+    if raw_logos:
+        for idx, lg in enumerate(raw_logos[:4], start=1):
+            bg_val = str(lg.get("background") or primary_light).strip()
+            svg_val = str(lg.get("svg") or "").strip()
+            if not svg_val.startswith("<svg"):
+                svg_val = _generate_brand_monogram_svg(company_name, primary_dark, primary_light, primary_accent)
+            item = {
+                "id": str(lg.get("id") or f"log-{uuid.uuid4().hex[:6]}-{idx}"),
+                "name": str(lg.get("name") or f"{company_name} Primary Mark"),
+                "variant": str(lg.get("variant") or "Primary Lockup"),
+                "svg": svg_val,
+                "background": bg_val,
+                "clearspace": str(lg.get("clearspace") or "Minimum 16px clearspace on all sides."),
+                "usage": str(lg.get("usage") or f"Primary brand attribution across {company_name} properties."),
+                "agent_guidance": str(lg.get("agent_guidance") or ""),
+                "status": lg.get("status") if lg.get("status") in VALID_STATUSES else "proposed",
             }
-        )
+            if not item["agent_guidance"]:
+                item["agent_guidance"] = _synthesize_default_guidance("logos", item, company_name)
+            logos.append(item)
+    else:
+        logos = [
+            {
+                "id": f"log-{uuid.uuid4().hex[:6]}-1",
+                "name": f"{company_name} Primary Monogram",
+                "variant": "Primary Mark (Dark on Light)",
+                "svg": _generate_brand_monogram_svg(company_name, primary_dark, primary_light, primary_accent),
+                "background": primary_light,
+                "clearspace": "16px minimum clearspace (0.5x glyph width); minimum 24px render size.",
+                "usage": f"Primary navigation header and light-mode surfaces for {company_name}.",
+                "agent_guidance": f"Render on {primary_light} backgrounds with 16px minimum clearspace. Never alter aspect ratio or recolor the {primary_accent} signal dot.",
+                "status": "proposed",
+            },
+            {
+                "id": f"log-{uuid.uuid4().hex[:6]}-2",
+                "name": f"{company_name} Inverted Crest",
+                "variant": "Inverted Mark (Light on Dark)",
+                "svg": _generate_brand_monogram_svg(company_name, primary_light, primary_dark, primary_accent),
+                "background": primary_dark,
+                "clearspace": "16px clearspace on dark containers; pair with monospace badge in developer views.",
+                "usage": f"Dark hero banners, terminal cards, and footer attribution for {company_name}.",
+                "agent_guidance": f"Use exclusively on dark containers ({primary_dark}). Never place on mid-tone grey backgrounds.",
+                "status": "proposed",
+            },
+        ]
 
     typography = []
     for idx, t in enumerate(payload.get("typography", [])[:4], start=1):
-        typography.append(
-            {
-                "id": str(t.get("id") or f"typ-{uuid.uuid4().hex[:6]}-{idx}"),
-                "role": str(t.get("role") or "Display & Headlines"),
-                "family": str(t.get("family") or "Inter"),
-                "fallback": str(t.get("fallback") or "system-ui, sans-serif"),
-                "weight": str(t.get("weight") or "500 / 600"),
-                "scale": str(t.get("scale") or "2.5rem / 1.15 line-height / -0.02em tracking"),
-                "usage": str(t.get("usage") or "Use for structural headings and primary UI labels."),
-                "status": t.get("status") if t.get("status") in VALID_STATUSES else "proposed",
-            }
-        )
+        item = {
+            "id": str(t.get("id") or f"typ-{uuid.uuid4().hex[:6]}-{idx}"),
+            "role": str(t.get("role") or "Display & Headlines"),
+            "family": str(t.get("family") or "Inter"),
+            "fallback": str(t.get("fallback") or "system-ui, sans-serif"),
+            "weight": str(t.get("weight") or "500 / 600"),
+            "scale": str(t.get("scale") or "2.5rem / 1.15 line-height / -0.02em tracking"),
+            "usage": str(t.get("usage") or "Use for structural headings and primary UI labels."),
+            "agent_guidance": str(t.get("agent_guidance") or ""),
+            "status": t.get("status") if t.get("status") in VALID_STATUSES else "proposed",
+        }
+        if not item["agent_guidance"]:
+            item["agent_guidance"] = _synthesize_default_guidance("typography", item, company_name)
+        typography.append(item)
 
     voice = []
     for idx, v in enumerate(payload.get("voice", [])[:4], start=1):
-        voice.append(
-            {
-                "id": str(v.get("id") or f"voi-{uuid.uuid4().hex[:6]}-{idx}"),
-                "pillar": str(v.get("pillar") or "Direct Clarity"),
-                "description": str(v.get("description") or "Lead with concrete outcomes and crisp terminology."),
-                "example": str(v.get("example") or "Built for teams that care about precision at scale."),
-                "status": v.get("status") if v.get("status") in VALID_STATUSES else "proposed",
+        item = {
+            "id": str(v.get("id") or f"voi-{uuid.uuid4().hex[:6]}-{idx}"),
+            "pillar": str(v.get("pillar") or "Direct Clarity"),
+            "description": str(v.get("description") or "Lead with concrete outcomes and crisp terminology."),
+            "example": str(v.get("example") or "Built for teams that care about precision at scale."),
+            "agent_guidance": str(v.get("agent_guidance") or ""),
+            "status": v.get("status") if v.get("status") in VALID_STATUSES else "proposed",
+        }
+        if not item["agent_guidance"]:
+            item["agent_guidance"] = _synthesize_default_guidance("voice", item, company_name)
+        voice.append(item)
+
+    raw_examples = payload.get("examples", [])
+    examples = []
+    if raw_examples:
+        for idx, ex in enumerate(raw_examples[:4], start=1):
+            item = {
+                "id": str(ex.get("id") or f"ex-{uuid.uuid4().hex[:6]}-{idx}"),
+                "title": str(ex.get("title") or f"{company_name} Exemplar {idx}"),
+                "category": str(ex.get("category") or "UI & Copy Pattern"),
+                "description": str(ex.get("description") or f"Canonical reference implementation for {company_name}."),
+                "snippet": str(ex.get("snippet") or f"{company_name} — Precision built for modern teams."),
+                "agent_guidance": str(ex.get("agent_guidance") or ""),
+                "status": ex.get("status") if ex.get("status") in VALID_STATUSES else "proposed",
             }
-        )
+            if not item["agent_guidance"]:
+                item["agent_guidance"] = _synthesize_default_guidance("examples", item, company_name)
+            examples.append(item)
+    else:
+        head_font = typography[0]["family"] if typography else "Inter"
+        examples = [
+            {
+                "id": f"ex-{uuid.uuid4().hex[:6]}-1",
+                "title": f"{company_name} Hero Masthead Component",
+                "category": "Landing Page UI",
+                "description": f"Canonical hero layout pairing {head_font} display type with {primary_light} canvas and {primary_accent} focal CTA.",
+                "snippet": (
+                    f'<section style="background:{primary_light};color:{primary_dark};padding:2.5rem;border:1px solid rgba(0,0,0,0.12)">\n'
+                    f'  <span style="color:{primary_accent};font-family:monospace;font-size:0.75rem;letter-spacing:0.08em">SYSTEM // {company_name.upper()}</span>\n'
+                    f'  <h1 style="font-family:\'{head_font}\',sans-serif;font-size:2.5rem;margin-top:0.5rem">{payload.get("tagline") or company_name}</h1>\n'
+                    f"</section>"
+                ),
+                "agent_guidance": f"Replicate this 3-tier hierarchy (monospace eyebrow in {primary_accent}, sentence-case {head_font} H1, restrained subcopy) for all top-of-page headers.",
+                "status": "proposed",
+            },
+            {
+                "id": f"ex-{uuid.uuid4().hex[:6]}-2",
+                "title": f"{company_name} Release Announcement Copy",
+                "category": "Editorial Copy",
+                "description": "Short, high-signal product copy demonstrating concrete mechanisms over generic hype.",
+                "snippet": (
+                    f"{company_name} ships deterministic workflows for your team.\n\n"
+                    f"{voice[0]['example'] if voice else 'Every token and component is verified before release.'}"
+                ),
+                "agent_guidance": "Open with a declarative statement under 12 words. State the concrete user outcome in the second sentence without exclamation marks.",
+                "status": "proposed",
+            },
+        ]
 
     rules = []
     for idx, r in enumerate(payload.get("rules", [])[:6], start=1):
-        rules.append(
-            {
-                "id": str(r.get("id") or f"rul-{uuid.uuid4().hex[:6]}-{idx}"),
-                "category": str(r.get("category") or "Brand Guardrail"),
-                "do": str(r.get("do") or "Follow defined token hierarchy and concise sentence-case copy."),
-                "dont": str(r.get("dont") or "Never invent off-palette accents or use generic filler phrases."),
-                "status": r.get("status") if r.get("status") in VALID_STATUSES else "proposed",
-            }
-        )
+        item = {
+            "id": str(r.get("id") or f"rul-{uuid.uuid4().hex[:6]}-{idx}"),
+            "category": str(r.get("category") or "Brand Guardrail"),
+            "do": str(r.get("do") or "Follow defined token hierarchy and concise sentence-case copy."),
+            "dont": str(r.get("dont") or "Never invent off-palette accents or use generic filler phrases."),
+            "agent_guidance": str(r.get("agent_guidance") or ""),
+            "status": r.get("status") if r.get("status") in VALID_STATUSES else "proposed",
+        }
+        if not item["agent_guidance"]:
+            item["agent_guidance"] = _synthesize_default_guidance("rules", item, company_name)
+        rules.append(item)
 
     return {
         "id": str(payload.get("id") or host.replace(".", "-")),
         "url": url,
-        "company_name": str(payload.get("company_name") or default_company),
+        "company_name": company_name,
         "tagline": str(
             payload.get("tagline")
             or f"Codified brand and design system extracted from {host}."
         ),
         "summary": str(
             payload.get("summary")
-            or f"Agent-synthesized visual identity, typographic hierarchy, tone of voice, and do/don't rules for {host}."
+            or f"Agent-synthesized visual identity, typographic hierarchy, tone of voice, exemplary work, and guardrails for {host}."
         ),
         "onboarding_source": source,
         "agent_steps": steps,
+        "logos": logos,
         "colors": colors,
         "typography": typography,
         "voice": voice,
+        "examples": examples,
         "rules": rules,
     }
 
@@ -339,7 +545,7 @@ def call_gemini_for_onboarding(
 
     prompt = (
         "You are Qontext's Brand System Architect Agent. Analyze the target company website URL and observed signals, "
-        "then propose a complete, opinionated brand & design system JSON object.\n\n"
+        "then propose a complete, opinionated brand & design system JSON object with explicit agent_guidance on every item.\n\n"
         f"Target URL: {url}\n"
         f"Observed HTML Signals: {json.dumps(signals)}\n"
         f"Additional User Context: {notes or 'None'}\n\n"
@@ -348,20 +554,26 @@ def call_gemini_for_onboarding(
         '  "company_name": "Company Name",\n'
         '  "tagline": "One-sentence positioning statement",\n'
         '  "summary": "Concise synthesis of visual aesthetic and design language",\n'
+        '  "logos": [\n'
+        '    {"name": "Primary Mark", "variant": "Dark on Light", "background": "#F7F5F0", "clearspace": "16px clearspace", "usage": "Where to place", "agent_guidance": "Precise instructions for AI agents rendering this logo"}\n'
+        "  ],\n"
         '  "colors": [\n'
-        '    {"name": "Color Name", "hex": "#112233", "role": "Primary Canvas / Accent / Ink", "usage": "Precise usage instruction", "confidence": 0.95}\n'
+        '    {"name": "Color Name", "hex": "#112233", "role": "Primary Canvas / Accent / Ink", "usage": "Precise usage instruction", "agent_guidance": "Token binding & contrast constraints for agents", "confidence": 0.95}\n'
         "  ],\n"
         '  "typography": [\n'
-        '    {"role": "Display & Headlines", "family": "Font Family", "fallback": "sans-serif", "weight": "600", "scale": "3rem / 1.1 line-height / -0.02em tracking", "usage": "Where and how to apply"}\n'
+        '    {"role": "Display & Headlines", "family": "Font Family", "fallback": "sans-serif", "weight": "600", "scale": "3rem / 1.1 line-height / -0.02em tracking", "usage": "Where and how to apply", "agent_guidance": "Exact CSS & casing rules for agents"}\n'
         "  ],\n"
         '  "voice": [\n'
-        '    {"pillar": "Voice Pillar Title", "description": "How the brand speaks and why", "example": "A concrete example sentence in this voice"}\n'
+        '    {"pillar": "Voice Pillar Title", "description": "How the brand speaks and why", "example": "A concrete example sentence in this voice", "agent_guidance": "Prompt instructions for LLM copy generation"}\n'
+        "  ],\n"
+        '  "examples": [\n'
+        '    {"title": "Hero Pattern", "category": "Landing Page UI", "description": "Why this work is exemplary", "snippet": "Concrete HTML or copy snippet", "agent_guidance": "How agents should emulate this pattern"}\n'
         "  ],\n"
         '  "rules": [\n'
-        '    {"category": "Typography / Colour / Voice / Layout", "do": "Specific actionable DO instruction", "dont": "Specific actionable DONT guardrail"}\n'
+        '    {"category": "Typography / Colour / Voice / Layout", "do": "Specific actionable DO instruction", "dont": "Specific actionable DONT guardrail", "agent_guidance": "Automated validation rule for agents"}\n'
         "  ]\n"
         "}\n"
-        "Provide 4-5 colors, 3 typography roles, 3 voice pillars, and 4 do/don't rules."
+        "Provide 2 logos, 4-5 colors, 3 typography roles, 3 voice pillars, 2 examples, and 4 do/don't rules."
     )
 
     body = {
@@ -394,6 +606,59 @@ def call_gemini_for_onboarding(
             return parsed
     except Exception:
         return None
+
+
+def call_gemini_for_guidance(
+    brand: dict[str, Any],
+    section: str,
+    item: dict[str, Any],
+    context: str | None = None,
+) -> tuple[str, str]:
+    """Synthesize or sharpen agent_guidance for a single brand item via Gemini REST or deterministic fallback."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    company = brand.get("company_name", "Brand")
+
+    if api_key:
+        model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        prompt = (
+            f"You are Qontext's Brand System Architect. Write a crisp, executable 2-sentence 'agent_guidance' instruction "
+            f"telling coding and copywriting AI agents exactly how to apply and verify this '{section}' item for {company}.\n"
+            f"Brand Summary: {brand.get('summary', '')}\n"
+            f"Item JSON: {json.dumps(item)}\n"
+            f"Extra Context: {context or 'Make it concrete, measurable, and enforceable.'}\n"
+            "Return ONLY valid JSON: {\"agent_guidance\": \"...\"}"
+        )
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+        }
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                resp = client.post(
+                    endpoint,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=body,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                candidates = data.get("candidates", [])
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    if parts and "text" in parts[0]:
+                        parsed = _extract_json_block(parts[0]["text"])
+                        guidance = str(parsed.get("agent_guidance", "")).strip()
+                        if guidance:
+                            return guidance, "gemini"
+        except Exception:
+            pass
+
+    base_guidance = _synthesize_default_guidance(section, item, company)
+    if context and context.strip():
+        base_guidance = f"{base_guidance} Additional constraint: {context.strip()}."
+    else:
+        base_guidance = f"{base_guidance} Verify compliance before emitting final artifact."
+    return base_guidance, "heuristic"
 
 
 def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | None = None) -> dict[str, Any]:
@@ -451,12 +716,35 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
             f"Synthesized from {host}: high-contrast structural surfaces anchored by {p_dark} and {p_light}, "
             f"accented with {p_acc} and paired with {heading_font} typography.{summary_extra}"
         ),
+        "logos": [
+            {
+                "name": f"{company_name} Primary Monogram",
+                "variant": "Primary Mark (Dark on Light)",
+                "svg": _generate_brand_monogram_svg(company_name, p_dark, p_light, p_acc),
+                "background": p_light,
+                "clearspace": "Minimum 16px clearspace on all sides; 24px minimum render height.",
+                "usage": f"Primary navigation header, docs masthead, and light surfaces for {company_name}.",
+                "agent_guidance": f"Render as inline SVG on {p_light} surfaces with 16px clearspace. Never alter the {p_acc} signal dot or stretch aspect ratio.",
+                "status": "proposed",
+            },
+            {
+                "name": f"{company_name} Inverted Lockup",
+                "variant": "Inverted Mark (Light on Dark)",
+                "svg": _generate_brand_monogram_svg(company_name, p_light, p_dark, p_acc),
+                "background": p_dark,
+                "clearspace": "Minimum 16px clearspace inside dark containers.",
+                "usage": "Dark hero sections, terminal embeds, and dark footer lockups.",
+                "agent_guidance": f"Use strictly on {p_dark} dark containers. Do not add drop shadows or glows.",
+                "status": "proposed",
+            },
+        ],
         "colors": [
             {
                 "name": p_dark_name,
                 "hex": p_dark,
                 "role": "Primary Ink & Dark Surface",
                 "usage": "Headlines, primary navigation bars, and high-contrast dark containers.",
+                "agent_guidance": f"Bind to primary text token on {p_light} and root canvas on dark views. Ensure >= 12:1 contrast ratio.",
                 "confidence": 0.96,
                 "status": "proposed",
             },
@@ -465,6 +753,7 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "hex": p_light,
                 "role": "Primary Canvas Background",
                 "usage": "Default page background and breathing room around content blocks.",
+                "agent_guidance": f"Use {p_light} for 80%+ of light-mode viewport area to preserve editorial breathing room.",
                 "confidence": 0.95,
                 "status": "proposed",
             },
@@ -473,6 +762,7 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "hex": p_acc,
                 "role": "Brand Accent & Primary CTA",
                 "usage": "Reserve for primary interactive buttons, active indicators, and key highlights (<10% surface area).",
+                "agent_guidance": f"Cap {p_acc} at 1 primary CTA button and active state markers per screen. Never use for large background fills.",
                 "confidence": 0.94,
                 "status": "proposed",
             },
@@ -481,6 +771,7 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "hex": p_mut,
                 "role": "Secondary Copy & Borders",
                 "usage": "Supporting descriptions, captions, metadata, and subtle 1px dividers.",
+                "agent_guidance": f"Use {p_mut} for secondary body text and 1px structural borders at 15% opacity.",
                 "confidence": 0.91,
                 "status": "proposed",
             },
@@ -493,6 +784,7 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "weight": "600 / 700",
                 "scale": "2.75rem / 1.12 line-height / -0.025em tracking",
                 "usage": f"Hero statements and primary section headings across {company_name} properties.",
+                "agent_guidance": f"Set all H1/H2 headings in '{heading_font}' sentence case with -0.025em letter-spacing.",
                 "status": "proposed",
             },
             {
@@ -502,6 +794,7 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "weight": "400 / 500",
                 "scale": "1.0rem / 1.6 line-height / -0.01em tracking",
                 "usage": "Paragraph copy, form controls, navigation links, and data tables.",
+                "agent_guidance": f"Apply '{body_font}' at 16px (1rem) with 60ch–70ch max line width for effortless reading.",
                 "status": "proposed",
             },
             {
@@ -511,6 +804,7 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "weight": "500",
                 "scale": "0.8125rem / 1.45 line-height / 0em tracking",
                 "usage": "Code snippets, version tags, API keys, and numeric metrics.",
+                "agent_guidance": "Enforce JetBrains Mono with tabular-nums on all code blocks, token badges, and numeric tables.",
                 "status": "proposed",
             },
         ],
@@ -519,18 +813,44 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "pillar": "Concrete & Practitioner-First",
                 "description": f"Speak directly to builders and decision-makers using {company_name}'s domain vocabulary without fluff.",
                 "example": f"{company_name} turns complex workflows into deterministic, reliable outcomes.",
+                "agent_guidance": "Replace abstract marketing claims with concrete mechanisms, metrics, and domain nouns.",
                 "status": "proposed",
             },
             {
                 "pillar": "Confident Restraint",
                 "description": "Let product evidence and clear metrics carry the narrative instead of hype adjectives.",
                 "example": "Ship on-brand interfaces in seconds, backed by verifiable design tokens.",
+                "agent_guidance": "Never use exclamation points or superlatives like 'revolutionary', 'magic', or 'unleash'.",
                 "status": "proposed",
             },
             {
                 "pillar": "Structured Momentum",
                 "description": "Start sentences with active verbs and keep paragraphs under three lines for scannability.",
                 "example": "Connect your domain, review proposed tokens, and publish directly to your agents.",
+                "agent_guidance": "Keep sentences under 22 words and lead every feature bullet with an imperative verb.",
+                "status": "proposed",
+            },
+        ],
+        "examples": [
+            {
+                "title": f"{company_name} Hero Component Pattern",
+                "category": "Landing Page UI",
+                "description": f"High-contrast editorial hero block using {p_light} surface, {heading_font} headline, and {p_acc} primary trigger.",
+                "snippet": (
+                    f'<section class="p-8 border" style="background:{p_light};color:{p_dark}">\n'
+                    f'  <span style="color:{p_acc};font-family:monospace;font-size:12px">{company_name.upper()} // DESIGN SYSTEM</span>\n'
+                    f'  <h1 style="font-family:\'{heading_font}\',sans-serif;font-size:36px;margin:8px 0">{tagline}</h1>\n'
+                    f"</section>"
+                ),
+                "agent_guidance": f"Use this exact token pairing ({p_light} canvas, {p_dark} ink, {p_acc} eyebrow/CTA) when generating landing page headers.",
+                "status": "proposed",
+            },
+            {
+                "title": f"{company_name} Changelog & Launch Note",
+                "category": "Editorial Copy",
+                "description": "Exemplary release announcement demonstrating practitioner-first clarity and zero fluff.",
+                "snippet": f"{company_name} now syncs design tokens directly to your agent workflow. Define once, verify automatically, and ship without drift.",
+                "agent_guidance": "Lead with the capability shipped in sentence 1, followed by a 3-part verb clause in sentence 2.",
                 "status": "proposed",
             },
         ],
@@ -539,24 +859,28 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
                 "category": "Colour Discipline",
                 "do": f"Anchor 85% of every viewport in {p_light} and {p_dark}, reserving {p_acc} strictly for focal actions.",
                 "dont": f"Never combine {p_acc} with competing neon hues or place low-contrast text over coloured fills.",
+                "agent_guidance": f"Fail validation if {p_acc} covers >10% of container background area or fails 4.5:1 text contrast.",
                 "status": "proposed",
             },
             {
                 "category": "Typographic Hierarchy",
                 "do": f"Set {heading_font} headlines in sentence case with tight tracking (-0.025em) and clear size contrast.",
                 "dont": "Never set full sentences in ALL CAPS or center-align body copy longer than two lines.",
+                "agent_guidance": f"Verify H1/H2 use '{heading_font}' in sentence case and body paragraphs are left-aligned.",
                 "status": "proposed",
             },
             {
                 "category": "Tone of Voice",
                 "do": "State capabilities with specific numbers, mechanisms, and clear user outcomes.",
                 "dont": "Avoid generic AI clichés ('supercharge', 'unleash', 'next-gen magic') or multiple exclamation points.",
+                "agent_guidance": "Scan generated copy against banned buzzword list and strip exclamation marks before output.",
                 "status": "proposed",
             },
             {
                 "category": "Component Surfaces",
                 "do": "Separate cards and panels using 1px structural hairlines and consistent 24px internal padding.",
                 "dont": "Do not stack heavy blurred drop-shadows or mix inconsistent border radii inside the same view.",
+                "agent_guidance": "Enforce 1px solid structural borders and consistent padding tokens across all sibling cards.",
                 "status": "proposed",
             },
         ],
@@ -589,6 +913,28 @@ def get_presets() -> dict[str, Any]:
     }
 
 
+@app.post("/api/presets/{preset_id}/load")
+def load_preset_brand(preset_id: str) -> dict[str, Any]:
+    for preset in _load_seed_presets():
+        if preset.get("id") == preset_id:
+            state = copy.deepcopy(preset)
+            state["onboarding_source"] = "preset"
+            state["agent_steps"] = [
+                f"Loaded '{preset.get('company_name')}' brand home preset from curated seed library",
+                "All logos, colours, typography, voice pillars, examples, and agent guidance ready for editing",
+            ]
+            save_brand_state(state)
+            return {"brand": state}
+    raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
+
+
+@app.post("/api/brand/reset")
+def reset_brand_state() -> dict[str, Any]:
+    state = _default_brand_state()
+    save_brand_state(state)
+    return {"brand": state}
+
+
 @app.get("/api/brand")
 def get_brand() -> dict[str, Any]:
     state = load_brand_state()
@@ -605,7 +951,10 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
     if req.company_name is not None:
         state["company_name"] = req.company_name.strip()
     if req.url is not None:
-        state["url"] = normalize_url(req.url)
+        try:
+            state["url"] = normalize_url(req.url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if req.tagline is not None:
         state["tagline"] = req.tagline.strip()
     if req.summary is not None:
@@ -634,11 +983,15 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
     gemini_payload = call_gemini_for_onboarding(normalized_url, signals, notes=req.notes)
     if gemini_payload:
         model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
-        steps.append(f"Synthesized colours, typography, voice & do/don't guardrails via Gemini ({model_name})")
+        steps.append(
+            f"Synthesized logos, colours, typography, voice, examples & agent guidance via Gemini ({model_name})"
+        )
         source = "gemini"
         raw_proposal = gemini_payload
     else:
-        steps.append("Synthesized colours, typography, voice & do/don't guardrails via Qontext Brand Heuristic Engine")
+        steps.append(
+            "Synthesized logos, colours, typography, voice, examples & agent guidance via Qontext Brand Heuristic Engine"
+        )
         source = "heuristic"
         raw_proposal = build_heuristic_proposal(normalized_url, signals, notes=req.notes)
 
@@ -652,9 +1005,140 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
     }
 
 
-def _find_section_and_item(state: dict[str, Any], section: str, item_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+@app.post("/api/brand/guidance/enhance")
+def enhance_item_guidance(req: GuidanceEnhanceRequest) -> dict[str, Any]:
+    state = load_brand_state()
+    _, item = _find_section_and_item(state, req.section, req.item_id)
+    guidance, source = call_gemini_for_guidance(state, req.section, item, context=req.context)
+    item["agent_guidance"] = guidance
+    save_brand_state(state)
+    return {
+        "item": item,
+        "agent_guidance": guidance,
+        "source": source,
+        "brand": state,
+    }
+
+
+@app.post("/api/brand/accept-all")
+def accept_all_proposals(req: BulkAcceptRequest | None = None) -> dict[str, Any]:
+    state = load_brand_state()
+    target_sections = [req.section] if (req and req.section) else list(VALID_SECTIONS)
+    for sec in target_sections:
+        if sec not in VALID_SECTIONS:
+            raise HTTPException(status_code=400, detail=f"Invalid section '{sec}'")
+        for item in state.get(sec, []):
+            if item.get("status") != "rejected":
+                item["status"] = "accepted"
+    save_brand_state(state)
+    return {"brand": state}
+
+
+@app.get("/api/brand/export")
+def export_brand_context() -> dict[str, Any]:
+    state = load_brand_state()
+    accepted_logos = [l for l in state.get("logos", []) if l.get("status") == "accepted"] or state.get("logos", [])
+    accepted_colors = [c for c in state.get("colors", []) if c.get("status") == "accepted"] or state.get("colors", [])
+    accepted_typo = [t for t in state.get("typography", []) if t.get("status") == "accepted"] or state.get("typography", [])
+    accepted_voice = [v for v in state.get("voice", []) if v.get("status") == "accepted"] or state.get("voice", [])
+    accepted_examples = [e for e in state.get("examples", []) if e.get("status") == "accepted"] or state.get("examples", [])
+    accepted_rules = [r for r in state.get("rules", []) if r.get("status") == "accepted"] or state.get("rules", [])
+
+    css_lines = [":root {"]
+    for idx, c in enumerate(accepted_colors, start=1):
+        slug = re.sub(r"[^a-z0-9]+", "-", c["name"].lower()).strip("-") or f"color-{idx}"
+        css_lines.append(f"  --brand-{slug}: {c['hex']}; /* {c['role']} */")
+    for t in accepted_typo:
+        slug = re.sub(r"[^a-z0-9]+", "-", t["role"].lower()).strip("-") or "font"
+        css_lines.append(f"  --font-{slug}: '{t['family']}', {t['fallback']};")
+    css_lines.append("}")
+
+    md_lines = [
+        f"# {state.get('company_name', 'Brand')} — Agent Brand Context (Qontext)",
+        f"Source URL: {state.get('url', '')}",
+        f"Positioning: {state.get('tagline', '')}",
+        f"Design Summary: {state.get('summary', '')}",
+        "",
+        "## 1. Logo System & Mark Guidance",
+    ]
+    for l in accepted_logos:
+        md_lines.append(
+            f"- **{l['name']}** ({l.get('variant', 'Primary')}) — Surface `{l.get('background', '#F7F5F0')}` | "
+            f"Clearspace: {l.get('clearspace', '')} | Usage: {l.get('usage', '')}\n"
+            f"  - *Agent Guidance*: {l.get('agent_guidance', '')}"
+        )
+    md_lines.append("\n## 2. Colour System")
+    for c in accepted_colors:
+        md_lines.append(
+            f"- **{c['name']}** (`{c['hex']}`) — *{c['role']}*: {c['usage']}\n"
+            f"  - *Agent Guidance*: {c.get('agent_guidance', '')}"
+        )
+    md_lines.append("\n## 3. Typography Hierarchy")
+    for t in accepted_typo:
+        md_lines.append(
+            f"- **{t['role']}**: `{t['family']}` ({t['fallback']}) | Weight `{t['weight']}` | Scale `{t['scale']}` — {t['usage']}\n"
+            f"  - *Agent Guidance*: {t.get('agent_guidance', '')}"
+        )
+    md_lines.append("\n## 4. Tone of Voice Pillars")
+    for v in accepted_voice:
+        md_lines.append(
+            f"- **{v['pillar']}**: {v['description']} *(e.g. \"{v['example']}\")*\n"
+            f"  - *Agent Guidance*: {v.get('agent_guidance', '')}"
+        )
+    md_lines.append("\n## 5. Exemplary Work & Reference Snippets")
+    for e in accepted_examples:
+        md_lines.append(
+            f"- **{e['title']}** [{e.get('category', 'Pattern')}]: {e.get('description', '')}\n"
+            f"  - *Agent Guidance*: {e.get('agent_guidance', '')}"
+        )
+    md_lines.append("\n## 6. Do / Don't Guardrails")
+    for r in accepted_rules:
+        md_lines.append(
+            f"- **[{r['category']}] DO**: {r['do']} | **DON'T**: {r['dont']}\n"
+            f"  - *Agent Guidance*: {r.get('agent_guidance', '')}"
+        )
+
+    return {
+        "company_name": state.get("company_name"),
+        "url": state.get("url"),
+        "counts": {
+            "accepted_logos": len([l for l in state.get("logos", []) if l.get("status") == "accepted"]),
+            "accepted_colors": len([c for c in state.get("colors", []) if c.get("status") == "accepted"]),
+            "accepted_typography": len([t for t in state.get("typography", []) if t.get("status") == "accepted"]),
+            "accepted_voice": len([v for v in state.get("voice", []) if v.get("status") == "accepted"]),
+            "accepted_examples": len([e for e in state.get("examples", []) if e.get("status") == "accepted"]),
+            "accepted_rules": len([r for r in state.get("rules", []) if r.get("status") == "accepted"]),
+            "total_items": sum(len(state.get(s, [])) for s in VALID_SECTIONS),
+        },
+        "css_variables": "\n".join(css_lines),
+        "agent_markdown": "\n".join(md_lines),
+        "mcp_resource": {
+            "uri": f"qontext://brand/{state.get('id', 'default')}/system",
+            "mimeType": "application/json",
+            "system": {
+                "company_name": state.get("company_name"),
+                "url": state.get("url"),
+                "tagline": state.get("tagline"),
+                "summary": state.get("summary"),
+                "logos": accepted_logos,
+                "colors": accepted_colors,
+                "typography": accepted_typo,
+                "voice": accepted_voice,
+                "examples": accepted_examples,
+                "rules": accepted_rules,
+            },
+        },
+    }
+
+
+def _find_section_and_item(
+    state: dict[str, Any], section: str, item_id: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if section not in VALID_SECTIONS:
-        raise HTTPException(status_code=400, detail=f"Invalid section '{section}'. Must be one of {sorted(VALID_SECTIONS)}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid section '{section}'. Must be one of {sorted(VALID_SECTIONS)}",
+        )
     items: list[dict[str, Any]] = state.get(section, [])
     for item in items:
         if item.get("id") == item_id:
@@ -677,6 +1161,12 @@ def update_section_item(section: str, item_id: str, req: ItemUpdateRequest) -> d
         if not re.match(r"^#[0-9A-F]{6}$", hex_val):
             raise HTTPException(status_code=422, detail="Hex colour must be a 6-digit hex code like #FF4F1F")
         updates["hex"] = hex_val
+    if "background" in updates:
+        bg_val = updates["background"].strip().upper()
+        if not bg_val.startswith("#"):
+            bg_val = "#" + bg_val
+        if re.match(r"^#[0-9A-F]{6}$", bg_val):
+            updates["background"] = bg_val
 
     for k, v in updates.items():
         item[k] = v.strip() if isinstance(v, str) else v
@@ -692,8 +1182,29 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
     state = load_brand_state()
     payload = req.model_dump(exclude_none=True)
     new_id = f"{section[:3]}-{uuid.uuid4().hex[:6]}"
+    company_name = state.get("company_name", "Brand")
 
-    if section == "colors":
+    if section == "logos":
+        bg_val = str(payload.get("background", "#F7F5F0")).strip().upper()
+        if not bg_val.startswith("#"):
+            bg_val = "#" + bg_val
+        if not re.match(r"^#[0-9A-F]{6}$", bg_val):
+            bg_val = "#F7F5F0"
+        svg_val = str(payload.get("svg") or "").strip()
+        if not svg_val:
+            svg_val = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+        item = {
+            "id": new_id,
+            "name": payload.get("name") or f"{company_name} Mark",
+            "variant": payload.get("variant") or "Secondary Lockup",
+            "svg": svg_val,
+            "background": bg_val,
+            "clearspace": payload.get("clearspace") or "Minimum 16px clearspace on all sides.",
+            "usage": payload.get("usage") or "Brand header, avatar badge, or watermark attribution.",
+            "agent_guidance": payload.get("agent_guidance") or "",
+            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+        }
+    elif section == "colors":
         hex_val = str(payload.get("hex", "#0B0C0E")).strip().upper()
         if not hex_val.startswith("#"):
             hex_val = "#" + hex_val
@@ -705,6 +1216,7 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
             "hex": hex_val,
             "role": payload.get("role") or "Accent Token",
             "usage": payload.get("usage") or "Apply purposefully across components.",
+            "agent_guidance": payload.get("agent_guidance") or "",
             "confidence": float(payload.get("confidence", 1.0)),
             "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
         }
@@ -717,6 +1229,7 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
             "weight": payload.get("weight") or "500",
             "scale": payload.get("scale") or "1rem / 1.5 line-height",
             "usage": payload.get("usage") or "General interface typography.",
+            "agent_guidance": payload.get("agent_guidance") or "",
             "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
         }
     elif section == "voice":
@@ -725,6 +1238,17 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
             "pillar": payload.get("pillar") or "Clear & Direct",
             "description": payload.get("description") or "Write with precision and zero filler.",
             "example": payload.get("example") or "Every token is verified before release.",
+            "agent_guidance": payload.get("agent_guidance") or "",
+            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+        }
+    elif section == "examples":
+        item = {
+            "id": new_id,
+            "title": payload.get("title") or "Canonical UI / Copy Specimen",
+            "category": payload.get("category") or "Component Pattern",
+            "description": payload.get("description") or "Reference implementation showing brand tokens in action.",
+            "snippet": payload.get("snippet") or f"<div class=\"brand-card\">{company_name}</div>",
+            "agent_guidance": payload.get("agent_guidance") or "",
             "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
         }
     else:
@@ -733,8 +1257,12 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
             "category": payload.get("category") or "General",
             "do": payload.get("do") or "Use approved brand tokens and clear hierarchy.",
             "dont": payload.get("dont") or "Do not introduce unverified styles.",
+            "agent_guidance": payload.get("agent_guidance") or "",
             "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
         }
+
+    if not item.get("agent_guidance"):
+        item["agent_guidance"] = _synthesize_default_guidance(section, item, company_name)
 
     state.setdefault(section, []).append(item)
     save_brand_state(state)
@@ -748,85 +1276,3 @@ def delete_section_item(section: str, item_id: str) -> dict[str, Any]:
     items.remove(item)
     save_brand_state(state)
     return {"deleted": item_id, "brand": state}
-
-
-@app.post("/api/brand/accept-all")
-def accept_all_proposals(req: BulkAcceptRequest | None = None) -> dict[str, Any]:
-    state = load_brand_state()
-    target_sections = [req.section] if (req and req.section) else list(VALID_SECTIONS)
-    for sec in target_sections:
-        if sec not in VALID_SECTIONS:
-            raise HTTPException(status_code=400, detail=f"Invalid section '{sec}'")
-        for item in state.get(sec, []):
-            if item.get("status") != "rejected":
-                item["status"] = "accepted"
-    save_brand_state(state)
-    return {"brand": state}
-
-
-@app.get("/api/brand/export")
-def export_brand_context() -> dict[str, Any]:
-    state = load_brand_state()
-    accepted_colors = [c for c in state.get("colors", []) if c.get("status") == "accepted"] or state.get("colors", [])
-    accepted_typo = [t for t in state.get("typography", []) if t.get("status") == "accepted"] or state.get("typography", [])
-    accepted_voice = [v for v in state.get("voice", []) if v.get("status") == "accepted"] or state.get("voice", [])
-    accepted_rules = [r for r in state.get("rules", []) if r.get("status") == "accepted"] or state.get("rules", [])
-
-    css_lines = [":root {"]
-    for idx, c in enumerate(accepted_colors, start=1):
-        slug = re.sub(r"[^a-z0-9]+", "-", c["name"].lower()).strip("-") or f"color-{idx}"
-        css_lines.append(f"  --brand-{slug}: {c['hex']}; /* {c['role']} */")
-    for t in accepted_typo:
-        slug = re.sub(r"[^a-z0-9]+", "-", t["role"].lower()).strip("-") or "font"
-        css_lines.append(f"  --font-{slug}: '{t['family']}', {t['fallback']};")
-    css_lines.append("}")
-
-    md_lines = [
-        f"# {state.get('company_name', 'Brand')} — Agent Brand Context (Qontext)",
-        f"Source URL: {state.get('url', '')}",
-        f"Positioning: {state.get('tagline', '')}",
-        f"Design Summary: {state.get('summary', '')}",
-        "",
-        "## 1. Colour System",
-    ]
-    for c in accepted_colors:
-        md_lines.append(f"- **{c['name']}** (`{c['hex']}`) — *{c['role']}*: {c['usage']}")
-    md_lines.append("\n## 2. Typography Hierarchy")
-    for t in accepted_typo:
-        md_lines.append(
-            f"- **{t['role']}**: `{t['family']}` ({t['fallback']}) | Weight `{t['weight']}` | Scale `{t['scale']}` — {t['usage']}"
-        )
-    md_lines.append("\n## 3. Tone of Voice Pillars")
-    for v in accepted_voice:
-        md_lines.append(f"- **{v['pillar']}**: {v['description']} *(e.g. \"{v['example']}\")*")
-    md_lines.append("\n## 4. Do / Don't Guardrails")
-    for r in accepted_rules:
-        md_lines.append(f"- **[{r['category']}] DO**: {r['do']} | **DON'T**: {r['dont']}")
-
-    return {
-        "company_name": state.get("company_name"),
-        "url": state.get("url"),
-        "counts": {
-            "accepted_colors": len([c for c in state.get("colors", []) if c.get("status") == "accepted"]),
-            "accepted_typography": len([t for t in state.get("typography", []) if t.get("status") == "accepted"]),
-            "accepted_voice": len([v for v in state.get("voice", []) if v.get("status") == "accepted"]),
-            "accepted_rules": len([r for r in state.get("rules", []) if r.get("status") == "accepted"]),
-            "total_items": sum(len(state.get(s, [])) for s in VALID_SECTIONS),
-        },
-        "css_variables": "\n".join(css_lines),
-        "agent_markdown": "\n".join(md_lines),
-        "mcp_resource": {
-            "uri": f"qontext://brand/{state.get('id', 'default')}/system",
-            "mimeType": "application/json",
-            "system": {
-                "company_name": state.get("company_name"),
-                "url": state.get("url"),
-                "tagline": state.get("tagline"),
-                "summary": state.get("summary"),
-                "colors": accepted_colors,
-                "typography": accepted_typo,
-                "voice": accepted_voice,
-                "rules": accepted_rules,
-            },
-        },
-    }

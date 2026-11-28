@@ -1,0 +1,89 @@
+:root {
+  --bg-canvas: #F7F5F0;
+  --bg-surface: #FFFFFF;
+  --ink-primary: #0B0C0E;
+  --ink-secondary: #5C6068;
+  --accent-signal: #FF4F1F;
+  --border-hairline: rgba(11, 12, 14, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  margin: 0;
+}
+
+.font-editorial {
+  font-family: 'Instrument Serif', Georgia, serif;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.swiss-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(11, 12, 14, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(11, 12, 14, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.card-structural {
+  background: #FFFFFF;
+  border: 1px solid rgba(11, 12, 14, 0.12);
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.card-structural:hover {
+  border-color: rgba(11, 12, 14, 0.28);
+}
+
+.agent-guidance-box {
+  background: #0F1115;
+  color: #F3F4F6;
+  border-left: 3px solid #FF4F1F;
+}
+
+.status-badge-accepted {
+  background-color: #ECFDF5;
+  color: #065F46;
+  border: 1px solid #A7F3D0;
+}
+
+.status-badge-proposed {
+  background-color: #FFF7ED;
+  color: #C2410C;
+  border: 1px solid #FED7AA;
+}
+
+.status-badge-rejected {
+  background-color: #FEF2F2;
+  color: #991B1B;
+  border: 1px solid #FECACA;
+}
+
+.logo-preview-frame svg {
+  width: 68px;
+  height: 68px;
+  display: block;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(11, 12, 14, 0.04);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(11, 12, 14, 0.22);
+  border-radius: 3px;
+}

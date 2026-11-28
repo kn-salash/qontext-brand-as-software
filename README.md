@@ -2,12 +2,32 @@
 
 Built from scratch at the hackathon by Gemini agents working the Queueboard queue, reviewed and tested by the team.
 
-## Brief
+## What Qontext Does
 
-Build a platform that turns a company's brand into a living system people shape and agents put to work: (1) a home for the brand (logos, colours, typography, imagery, tone of voice, exemplary work, plus guidance for agents), (2) a delightful agent-driven onboarding to a usable brand and design system, (3) brand in action, delivered wherever agents create (MCP, APIs, skills), with output checking and correction, and at least one concrete use case. Judging: technical execution 30%, creativity and wow 30%, relevance 20%, taste 20%, vibes 10%.
+Qontext turns a company's brand into a living software system that humans shape and AI agents put to work:
+1. **Brand Home (`/` & `/api/brand`)**: A living workspace storing **Logos & Marks**, **Colour System**, **Typography Hierarchy**, **Tone of Voice Pillars**, **Exemplary Work & Snippets**, and **Do / Don't Guardrails**—each equipped with explicit, editable **Guidance for Agents** (`agent_guidance`).
+2. **Agent-Driven URL Onboarding (`/api/onboard/url`)**: Point Qontext at any company website URL to extract HTML signals and synthesize a complete brand system via Gemini (`GEMINI_MODEL`, default `gemini-3.8-flash`) with a deterministic heuristic fallback when no API key is configured.
+3. **AI Guidance Sharpener & MCP / Prompt Export (`/api/brand/guidance/enhance`, `/api/brand/export`)**: Refine per-item agent instructions with Gemini and export the active system as an Agent System Prompt (`.md`), CSS Custom Properties, or an MCP JSON resource (`qontext://brand/{id}/system`).
 
-Original brief: [brief/brief.jpeg](brief/brief.jpeg)
+## How to Run
 
-## Status
+```bash
+pip install -r requirements.txt
+# Optional: enable live Gemini synthesis
+export GEMINI_API_KEY="your-api-key"
+export GEMINI_MODEL="gemini-3.8-flash"
 
-Scaffolding. Work is tracked on Queueboard.
+uvicorn app.main:app --reload --port 8000
+```
+
+Open `http://localhost:8000` to use the Brand Home single-page workspace.
+
+## Running Tests
+
+```bash
+python -m pytest -q -x
+```
+
+## Completed Features
+
+- **QONTEXT-1**: FastAPI backend + responsive single-page Brand Home frontend (`app/static/index.html`, `app/static/app.js`, `app/static/styles.css`). JSON-persisted brand state (`app/state/brand_state.json`) seeded from `app/data/seed_brands.json` covering logos, colours, typography, tone of voice, examples, and guardrails—each with editable agent guidance, preset switching, URL onboarding, live specimen preview, MCP/Markdown/CSS export, `GET /healthz`, and full pytest coverage in `tests/test_app.py`.
