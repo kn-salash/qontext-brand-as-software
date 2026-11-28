@@ -2449,3 +2449,211 @@ def test_qontext_11_seed_qontext_on_load_reset_dropdown_sync_and_accept_all_rout
     assert accept_all_json.status_code == 200
     for sec in ("logos", "colors", "typography", "voice", "examples", "rules"):
         assert all(item["status"] == "accepted" for item in accept_all_json.json()["brand"][sec])
+
+
+def test_qontext_12_stream_onboarding_steps_live_and_truthful_gemini_vs_heuristic_labels(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-12:
+    - Clear the trace on submit and append steps live (Fetching DOM -> Found N colours -> Asking Gemini -> Drafting voice -> Done).
+    - Fade sections in (.section-fade-in, .trace-step-fade-in).
+    - Label GEMINI vs HEURISTIC truthfully across both the header engine badge and brand source badge.
+    - Done when >= 4 trace lines appear progressively for stripe.com.
+    """
+    # 1. Verify frontend HTML, CSS, and JS wiring for live trace streaming, fade-in, and truthful source labels
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    assert "Engine: Heuristic (Set GEMINI_API_KEY for Gemini)" in html_resp.text
+
+    css_resp = client.get("/static/styles.css")
+    assert css_resp.status_code == 200
+    assert ".trace-step-fade-in" in css_resp.text
+    assert ".section-fade-in" in css_resp.text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    js_code = js_resp.text
+    assert "clearAgentStepsLog" in js_code
+    assert "appendAgentStepLine" in js_code
+    assert "animateSectionsFadeIn" in js_code
+    assert "updateSourceAndEngineLabels" in js_code
+    assert "/api/onboard/url/stream" in js_code
+    assert "SOURCE: GEMINI" in js_code
+    assert "SOURCE: HEURISTIC" in js_code
+
+    # 2. Stream onboarding for stripe.com in heuristic mode (no GEMINI_API_KEY)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with client.stream(
+        "POST",
+        "/api/onboard/url/stream",
+        json={"url": "stripe.com", "fetch_live": False},
+    ) as stream_resp:
+        assert stream_resp.status_code == 200
+        assert "text/event-stream" in stream_resp.headers.get("content-type", "")
+        sse_events: list[dict[str, Any]] = []
+        for raw_line in stream_resp.iter_lines():
+            line = raw_line.strip()
+            if line.startswith("data:"):
+                sse_events.append(json.loads(line[5:].strip()))
+
+    step_events = [e for e in sse_events if e.get("event") == "step"]
+    complete_events = [e for e in sse_events if e.get("event") == "complete"]
+    assert len(step_events) >= 5  # >= 4 progressive trace lines for stripe.com
+    assert len(complete_events) == 1
+
+    step_texts = [e["step"] for e in step_events]
+    assert any("Fetching DOM" in s and "https://stripe.com" in s for s in step_texts)
+    assert any("Found " in s and "colours" in s for s in step_texts)
+    assert any("Heuristic Engine" in s for s in step_texts)
+    assert any("Drafting voice" in s for s in step_texts)
+    assert any("Done" in s for s in step_texts)
+
+    heuristic_payload = complete_events[0]["data"]
+    assert heuristic_payload["source"] == "heuristic"
+    assert heuristic_payload["gemini_configured"] is False
+    assert heuristic_payload["brand"]["onboarding_source"] == "heuristic"
+    assert len(heuristic_payload["steps"]) >= 5
+
+    # 3. Stream onboarding for stripe.com with GEMINI_API_KEY configured and Gemini mocked
+    main_module.reset_rate_limits_and_cache()
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+    stripe_html = """
+    <html>
+      <head>
+        <title>Stripe | Financial Infrastructure for the Internet</title>
+        <meta name="description" content="Financial infrastructure platform for ambitious businesses." />
+        <style>
+          body { font-family: 'sohne-var', 'Inter', sans-serif; color: #0A2540; background: #F6F9FC; }
+          .accent { color: #635BFF; background: #00D4B6; }
+        </style>
+      </head>
+      <body>
+        <h1>Financial infrastructure to grow your revenue</h1>
+      </body>
+    </html>
+    """
+
+    class DummyStripeHtmlResp:
+        status_code = 200
+        text = stripe_html
+        headers: dict[str, str] = {}
+
+    monkeypatch.setattr(
+        main_module.socket,
+        "getaddrinfo",
+        lambda host, port, proto=0: [
+            (main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        ],
+    )
+    monkeypatch.setattr(main_module.httpx.Client, "get", lambda self, url, **kw: DummyStripeHtmlResp())
+
+    mock_gemini_stripe = {
+        "company_name": "Stripe",
+        "tagline": "Financial infrastructure for the internet.",
+        "summary": "Crisp editorial authority anchored by deep navy (#0A2540) and Stripe blurple (#635BFF).",
+        "colors": [
+            {
+                "name": "Stripe Blurple",
+                "hex": "#635BFF",
+                "role": "Primary Brand Accent",
+                "usage": "Primary CTAs and active highlights.",
+                "agent_guidance": "Bind to --brand-stripe-blurple for focal triggers.",
+                "confidence": 0.99,
+            },
+            {
+                "name": "Deep Slate Navy",
+                "hex": "#0A2540",
+                "role": "Primary Ink",
+                "usage": "Headlines and dark containers.",
+                "agent_guidance": "Use for all H1/H2 headings on light surfaces.",
+                "confidence": 0.98,
+            },
+        ],
+        "typography": [
+            {
+                "role": "Display & Headlines",
+                "family": "Söhne",
+                "fallback": "Inter, system-ui, sans-serif",
+                "weight": "600 / 700",
+                "scale": "3rem / 1.08 line-height / -0.025em tracking",
+                "usage": "Hero and section headlines.",
+                "agent_guidance": "Set headlines in sentence case with -0.025em tracking.",
+            }
+        ],
+        "voice": [
+            {
+                "pillar": "Rigorous & Developer-First",
+                "description": "Explain complex financial primitives with crisp technical precision.",
+                "example": "Accept payments globally with a single deterministic API integration.",
+                "agent_guidance": "Lead with concrete API mechanisms and measurable reliability.",
+            }
+        ],
+        "rules": [
+            {
+                "category": "Tone of Voice",
+                "do": "State capabilities with exact API primitives and reliability metrics.",
+                "dont": "Never use exclamation marks or vague hype buzzwords.",
+                "agent_guidance": "Verify zero exclamation points before emitting copy.",
+            }
+        ],
+    }
+
+    class DummyGeminiStripeResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(mock_gemini_stripe)}]}}
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            return DummyGeminiStripeResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_post)
+
+    with client.stream(
+        "POST",
+        "/api/onboard/url/stream",
+        json={"url": "stripe.com", "fetch_live": True},
+    ) as gemini_stream_resp:
+        assert gemini_stream_resp.status_code == 200
+        gemini_sse_events: list[dict[str, Any]] = []
+        for raw_line in gemini_stream_resp.iter_lines():
+            line = raw_line.strip()
+            if line.startswith("data:"):
+                gemini_sse_events.append(json.loads(line[5:].strip()))
+
+    g_step_events = [e for e in gemini_sse_events if e.get("event") == "step"]
+    g_complete_events = [e for e in gemini_sse_events if e.get("event") == "complete"]
+    assert len(g_step_events) >= 5  # >= 4 trace lines progressively for stripe.com
+    assert len(g_complete_events) == 1
+
+    g_steps = [e["step"] for e in g_step_events]
+    assert "Fetching DOM" in g_steps[0] and "https://stripe.com" in g_steps[0]
+    assert "Found 4 colours" in g_steps[1]
+    assert "Asking Gemini" in g_steps[2]
+    assert "Drafting voice" in g_steps[3]
+    assert "Done" in g_steps[-1]
+
+    g_payload = g_complete_events[0]["data"]
+    assert g_payload["source"] == "gemini"
+    assert g_payload["gemini_configured"] is True
+    assert g_payload["gemini_model"] == "gemini-3.8-flash"
+    assert g_payload["brand"]["onboarding_source"] == "gemini"
+    assert g_payload["steps"] == g_steps
+
+    # 4. Also verify blocked SSRF URL returns 422 on /api/onboard/url/stream
+    bad_stream = client.post("/api/onboard/url/stream", json={"url": "http://127.0.0.1:8000/", "fetch_live": True})
+    assert bad_stream.status_code == 422

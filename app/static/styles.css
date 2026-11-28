@@ -704,6 +704,26 @@ label.btn-proof:focus-within,
   border-radius: var(--radius);
 }
 
+/* Live onboarding trace & section fade-in animations (QONTEXT-12) */
+@keyframes proofFadeSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(0.375rem);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.trace-step-fade-in {
+  animation: proofFadeSlideIn 0.24s ease-out both;
+}
+
+.section-fade-in {
+  animation: proofFadeSlideIn 0.34s ease-out both;
+}
+
 /* Reduced Motion Compliance */
 @media (prefers-reduced-motion: reduce) {
   *,

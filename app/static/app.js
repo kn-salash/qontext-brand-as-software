@@ -6,6 +6,10 @@
   let totalIssuesFixedCount = 0;
   let activeExportTab = "markdown";
   let showProposedOnly = false;
+  let geminiState = {
+    configured: false,
+    model: "gemini-3.8-flash",
+  };
   let modalState = {
     mode: "edit", // "edit" | "add"
     section: "colors",
@@ -455,6 +459,98 @@
     }
   }
 
+  function clearAgentStepsLog() {
+    const stepsList = document.getElementById("agentStepsList");
+    if (stepsList) {
+      stepsList.innerHTML = "";
+    }
+  }
+
+  function appendAgentStepLine(stepText) {
+    const stepsList = document.getElementById("agentStepsList");
+    if (!stepsList || !stepText) return;
+    const li = document.createElement("li");
+    li.className = "flex items-start gap-1.5 trace-step-fade-in";
+    li.innerHTML = `<span style="color: var(--cyan); font-weight: 700;">›</span><span>${escapeHtml(stepText)}</span>`;
+    stepsList.appendChild(li);
+  }
+
+  function animateSectionsFadeIn() {
+    const sectionIds = [
+      "proposalReviewBanner",
+      "section-logos",
+      "section-colors",
+      "section-typography",
+      "section-voice",
+      "section-examples",
+      "section-rules",
+      "liveSpecimenPreview",
+    ];
+    sectionIds.forEach((id, idx) => {
+      const el = document.getElementById(id);
+      if (!el || el.classList.contains("hidden")) return;
+      el.classList.remove("section-fade-in");
+      void el.offsetWidth;
+      el.style.animationDelay = `${idx * 40}ms`;
+      el.classList.add("section-fade-in");
+    });
+  }
+
+  function updateSourceAndEngineLabels(brand, meta = {}) {
+    if (typeof meta.gemini_configured === "boolean") {
+      geminiState.configured = meta.gemini_configured;
+    }
+    if (meta.gemini_model) {
+      geminiState.model = meta.gemini_model;
+    }
+
+    const rawSource = String(
+      meta.source || (brand && brand.onboarding_source) || "seed"
+    )
+      .trim()
+      .toLowerCase();
+
+    const sourceBadge = document.getElementById("brandSourceBadge");
+    if (sourceBadge) {
+      sourceBadge.textContent = `SOURCE: ${rawSource.toUpperCase()}`;
+      if (rawSource === "gemini") {
+        sourceBadge.style.backgroundColor = "var(--pass)";
+        sourceBadge.style.color = "var(--sheet)";
+      } else if (rawSource === "heuristic") {
+        sourceBadge.style.backgroundColor = "var(--yellow)";
+        sourceBadge.style.color = "var(--ink)";
+      } else {
+        sourceBadge.style.backgroundColor = "var(--ink)";
+        sourceBadge.style.color = "var(--sheet)";
+      }
+    }
+
+    const dot = document.getElementById("geminiDot");
+    const txt = document.getElementById("geminiStatusText");
+    if (!dot || !txt) return;
+
+    const modelName = geminiState.model || "gemini-3.8-flash";
+    if (rawSource === "gemini") {
+      dot.style.backgroundColor = "var(--pass)";
+      txt.textContent = `SOURCE: GEMINI (${modelName})`;
+    } else if (rawSource === "heuristic") {
+      dot.style.backgroundColor = "var(--yellow)";
+      if (geminiState.configured) {
+        txt.textContent = `SOURCE: HEURISTIC (Gemini ${modelName} fallback)`;
+      } else {
+        txt.textContent = "SOURCE: HEURISTIC (Set GEMINI_API_KEY for Gemini)";
+      }
+    } else {
+      if (geminiState.configured) {
+        dot.style.backgroundColor = "var(--pass)";
+        txt.textContent = `Gemini (${modelName}) Ready • Source: ${rawSource.toUpperCase()}`;
+      } else {
+        dot.style.backgroundColor = "var(--yellow)";
+        txt.textContent = `Engine: Heuristic • Source: ${rawSource.toUpperCase()}`;
+      }
+    }
+  }
+
   function renderBrand(brand, meta = {}) {
     currentBrand = brand;
     syncPresetSelectWithBrand(brand);
@@ -466,8 +562,7 @@
     urlLink.textContent = brand.url || "https://qontext.ai";
     urlLink.href = brand.url || "https://qontext.ai";
 
-    const sourceBadge = document.getElementById("brandSourceBadge");
-    sourceBadge.textContent = `SOURCE: ${(brand.onboarding_source || "seed").toUpperCase()}`;
+    updateSourceAndEngineLabels(brand, meta);
 
     // Populate meta edit inputs
     document.getElementById("metaCompanyInput").value = brand.company_name || "";
@@ -525,16 +620,18 @@
       }
     }
 
-    // Agent steps
-    const stepsList = document.getElementById("agentStepsList");
-    if (stepsList) {
-      const steps = brand.agent_steps || [];
-      stepsList.innerHTML = steps
-        .map(
-          (s) =>
-            `<li class="flex items-start gap-1.5"><span style="color: var(--cyan); font-weight: 700;">›</span><span>${escapeHtml(s)}</span></li>`
-        )
-        .join("");
+    // Agent steps (preserve progressive DOM nodes if preserveStepsLog is requested)
+    if (!meta.preserveStepsLog) {
+      const stepsList = document.getElementById("agentStepsList");
+      if (stepsList) {
+        const steps = brand.agent_steps || [];
+        stepsList.innerHTML = steps
+          .map(
+            (s) =>
+              `<li class="flex items-start gap-1.5 trace-step-fade-in"><span style="color: var(--cyan); font-weight: 700;">›</span><span>${escapeHtml(s)}</span></li>`
+          )
+          .join("");
+      }
     }
 
     // Follow-up questions when site signals are weak
@@ -570,18 +667,6 @@
       }
     }
 
-    if (typeof meta.gemini_configured === "boolean") {
-      const dot = document.getElementById("geminiDot");
-      const txt = document.getElementById("geminiStatusText");
-      if (meta.gemini_configured) {
-        dot.style.backgroundColor = "var(--pass)";
-        txt.textContent = `Gemini (${meta.gemini_model || "gemini-3.8-flash"}) Active`;
-      } else {
-        dot.style.backgroundColor = "var(--yellow)";
-        txt.textContent = "Heuristic Engine (Set GEMINI_API_KEY for Live LLM)";
-      }
-    }
-
     renderLogos(filterVisibleItems(brand.logos || []));
     renderColors(filterVisibleItems(brand.colors || []));
     renderTypography(filterVisibleItems(brand.typography || []));
@@ -589,6 +674,10 @@
     renderExamples(filterVisibleItems(brand.examples || []));
     renderRules(filterVisibleItems(brand.rules || []));
     renderLiveSpecimen(brand);
+
+    if (meta.fadeInSections) {
+      animateSectionsFadeIn();
+    }
   }
 
   async function fetchBrandState() {
@@ -1255,7 +1344,7 @@
         const res = await fetch(`/api/presets/${presetId}/load`, { method: "POST" });
         if (res.ok) {
           const data = await res.json();
-          renderBrand(data.brand);
+          renderBrand(data.brand, data);
           showToast(`Loaded ${data.brand.company_name} Brand Proof Sheet`);
         }
       });
@@ -1267,13 +1356,13 @@
         const res = await fetch("/api/brand/reset", { method: "POST" });
         if (res.ok) {
           const data = await res.json();
-          renderBrand(data.brand);
+          renderBrand(data.brand, data);
           showToast("Reset to Qontext (Default) Brand Proof Sheet");
         }
       });
     }
 
-    // URL Onboarding
+    // URL Onboarding (Live streaming steps + progressive trace + truthful GEMINI/HEURISTIC labels)
     const onboardForm = document.getElementById("onboardForm");
     const onboardErrorBanner = document.getElementById("onboardErrorBanner");
     const onboardUrlInput = document.getElementById("onboardUrlInput");
@@ -1287,6 +1376,137 @@
         onboardErrorBanner.textContent = "";
         onboardErrorBanner.classList.add("hidden");
       }
+    }
+
+    function waitMs(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function runLiveOnboardingStream(payload) {
+      // 1. Clear old trace immediately on submit
+      clearAgentStepsLog();
+
+      let appendedCount = 0;
+      let completedData = null;
+
+      const res = await fetch("/api/onboard/url/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        let errDetail = "Onboarding failed: invalid or restricted URL";
+        try {
+          const errJson = await res.json();
+          if (typeof errJson.detail === "string") {
+            errDetail = errJson.detail;
+          }
+        } catch (_) {}
+        const err = new Error(errDetail);
+        err.isUserError = true;
+        throw err;
+      }
+
+      if (res.body && typeof res.body.getReader === "function") {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        const processLine = async (rawLine) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed.startsWith("data:")) return;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr) return;
+          let evt = null;
+          try {
+            evt = JSON.parse(jsonStr);
+          } catch (_) {
+            return;
+          }
+          if (evt.event === "step" && evt.step) {
+            appendAgentStepLine(evt.step);
+            appendedCount += 1;
+            // Small visual pacing so progressive trace lines appear visibly step-by-step
+            await waitMs(55);
+          } else if (evt.event === "complete" && evt.data) {
+            completedData = evt.data;
+          } else if (evt.event === "error") {
+            const err = new Error(evt.detail || "Onboarding stream error");
+            err.isUserError = true;
+            throw err;
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            await processLine(line);
+          }
+        }
+        if (buffer.trim()) {
+          for (const line of buffer.split("\n")) {
+            await processLine(line);
+          }
+        }
+      } else {
+        const text = await res.text();
+        for (const line of text.split("\n")) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          try {
+            const evt = JSON.parse(trimmed.slice(5).trim());
+            if (evt.event === "step" && evt.step) {
+              appendAgentStepLine(evt.step);
+              appendedCount += 1;
+              await waitMs(55);
+            } else if (evt.event === "complete" && evt.data) {
+              completedData = evt.data;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!completedData) {
+        // Fallback to non-streaming endpoint if stream closed without complete event
+        const fallbackRes = await fetch("/api/onboard/url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const fallbackData = await fallbackRes.json();
+        if (!fallbackRes.ok) {
+          const err = new Error(
+            typeof fallbackData.detail === "string"
+              ? fallbackData.detail
+              : "Onboarding failed: invalid or restricted URL"
+          );
+          err.isUserError = true;
+          throw err;
+        }
+        completedData = fallbackData;
+      }
+
+      const finalSteps = completedData.steps || (completedData.brand && completedData.brand.agent_steps) || [];
+      if (appendedCount === 0 && finalSteps.length > 0) {
+        for (const stepText of finalSteps) {
+          appendAgentStepLine(stepText);
+          appendedCount += 1;
+          await waitMs(55);
+        }
+      }
+
+      renderBrand(completedData.brand, {
+        ...completedData,
+        preserveStepsLog: appendedCount > 0,
+        fadeInSections: true,
+      });
+
+      return completedData;
     }
 
     if (onboardUrlInput) {
@@ -1303,31 +1523,21 @@
       btn.disabled = true;
       btn.innerHTML = `<span>Synthesizing Brand Proof...</span>`;
       try {
-        const res = await fetch("/api/onboard/url", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: urlInput.value,
-            notes: notesInput.value || null,
-            fetch_live: true,
-          }),
+        const data = await runLiveOnboardingStream({
+          url: urlInput.value,
+          notes: notesInput.value || null,
+          fetch_live: true,
         });
-        const data = await res.json();
-        if (!res.ok) {
-          const errMsg = typeof data.detail === "string" ? data.detail : "Onboarding failed: invalid or restricted URL";
-          setOnboardInlineError(errMsg);
-          showToast(errMsg);
-        } else {
-          setOnboardInlineError(null);
-          renderBrand(data.brand);
-          const mc = data.merge_counts || {};
-          showToast(
-            `Staged ${mc.staged_proposed ?? 0} proposed items (kept ${mc.kept_accepted ?? 0} accepted)`
-          );
-        }
+        setOnboardInlineError(null);
+        const mc = data.merge_counts || {};
+        const srcLabel = (data.source || "heuristic").toUpperCase();
+        showToast(
+          `Staged ${mc.staged_proposed ?? 0} proposed items via ${srcLabel} (kept ${mc.kept_accepted ?? 0} accepted)`
+        );
       } catch (err) {
-        setOnboardInlineError("Network error during onboarding");
-        showToast("Network error during onboarding");
+        const errMsg = err && err.isUserError ? err.message : "Network error during onboarding";
+        setOnboardInlineError(errMsg);
+        showToast(errMsg);
       } finally {
         btn.disabled = false;
         btn.innerHTML = origText;
@@ -1351,6 +1561,7 @@
         btn.disabled = true;
         btn.textContent = "Refining Proposals...";
         try {
+          clearAgentStepsLog();
           const res = await fetch("/api/onboard/followup", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1360,7 +1571,16 @@
           if (!res.ok) {
             showToast(data.detail || "Please answer at least one question");
           } else {
-            renderBrand(data.brand);
+            const steps = data.steps || (data.brand && data.brand.agent_steps) || [];
+            for (const stepText of steps) {
+              appendAgentStepLine(stepText);
+              await waitMs(45);
+            }
+            renderBrand(data.brand, {
+              ...data,
+              preserveStepsLog: steps.length > 0,
+              fadeInSections: true,
+            });
             showToast("Refined proposed items while keeping accepted brand items");
           }
         } catch (err) {

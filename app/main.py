@@ -1806,7 +1806,11 @@ def load_preset_brand(preset_id: str) -> dict[str, Any]:
                 state["follow_up_questions"] = []
                 state["signal_strength"] = "strong"
                 save_brand_state(state)
-                return {"brand": state}
+                return {
+                    "brand": state,
+                    "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+                    "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+                }
         raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
 
 
@@ -1815,7 +1819,11 @@ def reset_brand_state() -> dict[str, Any]:
     with STATE_LOCK:
         state = _default_brand_state()
         save_brand_state(state)
-        return {"brand": state}
+        return {
+            "brand": state,
+            "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+            "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+        }
 
 
 @app.get("/api/brand")
@@ -1854,17 +1862,28 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
         if req.voice_id is not None:
             state["voice_id"] = req.voice_id.strip()
         save_brand_state(state)
-        return {"brand": state}
+        return {
+            "brand": state,
+            "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+            "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+        }
 
 
-@app.post("/api/onboard/url")
-def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
-    try:
-        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    _enforce_per_ip_rate_limit(_get_client_ip(request))
+def _iter_onboarding_pipeline(
+    req: OnboardRequest,
+    normalized_url: str,
+) -> Any:
+    """
+    Generator executing the URL onboarding pipeline and yielding progressive step events
+    followed by a final 'complete' event:
+      1. Fetching DOM -> ...
+      2. Found N colours -> ...
+      3. Asking Gemini (or Heuristic fallback) -> ...
+      4. Drafting voice -> ...
+      5. Done -> ...
+    """
+    gemini_configured = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    gemini_model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 
     combined_notes = req.notes or ""
     if req.answers:
@@ -1878,50 +1897,114 @@ def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
     if not notes_stripped:
         with RATE_LIMIT_LOCK:
             cached = _ONBOARD_URL_CACHE.get(cache_key)
-            if cached is not None:
+            if cached is not None and cached.get("gemini_configured") == gemini_configured:
                 cached_entry = copy.deepcopy(cached)
 
-    steps: list[str] = [f"Normalized target URL to {normalized_url}"]
+    steps: list[str] = []
+
+    def _record_step(phase: str, message: str) -> dict[str, Any]:
+        steps.append(message)
+        return {
+            "event": "step",
+            "phase": phase,
+            "step": message,
+            "index": len(steps),
+        }
+
+    # Step 1: Fetching DOM
+    yield _record_step("fetching_dom", f"Fetching DOM -> Inspecting {normalized_url}")
+
     if cached_entry is not None:
         signals = cached_entry["signals"]
         signal_strength = cached_entry["signal_strength"]
         source = cached_entry["source"]
         follow_up_questions = cached_entry["follow_up_questions"]
-        steps.append(f"Loaded cached onboarding synthesis for {cache_key} (source: {source})")
         proposal = copy.deepcopy(cached_entry["proposal"])
         proposal["url"] = normalized_url
-        proposal["agent_steps"] = steps
+
+        detected_colors_count = len(signals.get("detected_hex_colors") or []) or len(proposal.get("colors") or [])
+        detected_fonts_count = len(signals.get("detected_fonts") or []) or len(proposal.get("typography") or [])
+        yield _record_step(
+            "found_colors",
+            f"Found {detected_colors_count} colours -> Extracted {detected_colors_count} colour tokens and {detected_fonts_count} typography signals (cached)",
+        )
+        if source == "gemini":
+            yield _record_step(
+                "asking_gemini",
+                f"Asking Gemini ({gemini_model}) -> Loaded cached Gemini synthesis for {cache_key}",
+            )
+        else:
+            yield _record_step(
+                "asking_gemini",
+                f"Asking Heuristic Engine -> Loaded cached heuristic synthesis for {cache_key} (GEMINI_API_KEY not set)",
+            )
+        voice_count = len(proposal.get("voice") or [])
+        rules_count = len(proposal.get("rules") or [])
+        yield _record_step(
+            "drafting_voice",
+            f"Drafting voice -> Synthesized {voice_count} tone-of-voice pillars and {rules_count} do/don't guardrails",
+        )
     else:
         try:
             signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if signals.get("fetched"):
-            steps.append(
-                f"Inspected live HTML DOM (found {len(signals.get('detected_hex_colors', []))} hex tokens, "
-                f"{len(signals.get('detected_fonts', []))} font declarations)"
-            )
-        else:
-            steps.append("Analyzed domain fingerprint and design heuristics")
 
         signal_strength, heuristic_questions = evaluate_signal_strength(signals)
 
+        # Build heuristic reference so we know candidate counts even when live fetch wasn't used
+        heuristic_preview = build_heuristic_proposal(normalized_url, signals, notes=notes_stripped or None)
+        detected_hex_list = signals.get("detected_hex_colors") or []
+        detected_font_list = signals.get("detected_fonts") or []
+        color_count = len(detected_hex_list) if detected_hex_list else len(heuristic_preview.get("colors") or [])
+        font_count = len(detected_font_list) if detected_font_list else len(heuristic_preview.get("typography") or [])
+
+        # Step 2: Found N colours
+        if signals.get("fetched"):
+            yield _record_step(
+                "found_colors",
+                f"Found {color_count} colours -> Inspected live HTML DOM ({len(detected_hex_list)} hex tokens, {len(detected_font_list)} font declarations)",
+            )
+        else:
+            yield _record_step(
+                "found_colors",
+                f"Found {color_count} colours -> Extracted {color_count} chromatic tokens and {font_count} font families from domain profile",
+            )
+
+        # Step 3: Asking Gemini (or heuristic fallback)
+        if gemini_configured:
+            yield _record_step(
+                "asking_gemini",
+                f"Asking Gemini ({gemini_model}) -> Synthesizing palette, type hierarchy, and agent guidance",
+            )
+        else:
+            yield _record_step(
+                "asking_gemini",
+                "Asking Heuristic Engine -> GEMINI_API_KEY not set; synthesizing deterministic brand tokens",
+            )
+
         gemini_payload = call_gemini_for_onboarding(normalized_url, signals, notes=notes_stripped or None)
         if gemini_payload:
-            model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
-            steps.append(
-                f"Synthesized candidate items via Gemini ({model_name})"
-            )
             source = "gemini"
             raw_proposal = gemini_payload
         else:
-            steps.append(
-                "Synthesized candidate items via Qontext Brand Heuristic Engine"
-            )
             source = "heuristic"
-            raw_proposal = build_heuristic_proposal(normalized_url, signals, notes=notes_stripped or None)
+            raw_proposal = heuristic_preview
+            if gemini_configured:
+                yield _record_step(
+                    "gemini_fallback",
+                    "Gemini unavailable or quota reached -> Fell back to deterministic Qontext Heuristic Engine",
+                )
 
         proposal = _normalize_proposal_payload(raw_proposal, normalized_url, source, steps)
+
+        # Step 4: Drafting voice
+        voice_count = len(proposal.get("voice") or [])
+        rules_count = len(proposal.get("rules") or [])
+        yield _record_step(
+            "drafting_voice",
+            f"Drafting voice -> Codified {voice_count} tone-of-voice pillars, {rules_count} guardrails, and agent guidance ({source.upper()})",
+        )
 
         # Determine follow-up questions: when signals are weak, ensure 2-3 follow-up questions are surfaced
         follow_up_questions = proposal.get("follow_up_questions") or []
@@ -1929,8 +2012,9 @@ def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
             follow_up_questions = heuristic_questions
 
         if signal_strength == "weak":
-            steps.append(
-                f"Site signals are weak — generated {len(follow_up_questions)} follow-up questions to refine proposal"
+            yield _record_step(
+                "weak_signals",
+                f"Site signals are weak -> Generated {len(follow_up_questions)} follow-up questions to refine proposal",
             )
 
         if not notes_stripped:
@@ -1941,6 +2025,7 @@ def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
                 _ONBOARD_URL_CACHE[cache_key] = {
                     "proposal": copy.deepcopy(proposal),
                     "source": source,
+                    "gemini_configured": gemini_configured,
                     "signals": copy.deepcopy(signals),
                     "signal_strength": signal_strength,
                     "follow_up_questions": copy.deepcopy(follow_up_questions),
@@ -1948,21 +2033,36 @@ def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
 
     with STATE_LOCK:
         current_state = load_brand_state()
+        proposal["agent_steps"] = list(steps)
         merged_state, merge_counts = merge_onboarding_proposal(
             current_state=current_state,
             proposal=proposal,
             signal_strength=signal_strength,
             follow_up_questions=follow_up_questions,
         )
-        merged_state["agent_steps"].append(
-            f"Staged {merge_counts['staged_proposed']} proposed items for review while preserving {merge_counts['kept_accepted']} accepted brand items"
+        # Step 5: Done
+        done_msg = (
+            f"Done -> Staged {merge_counts['staged_proposed']} proposed items for review "
+            f"(kept {merge_counts['kept_accepted']} accepted brand items; source: {source.upper()})"
         )
+        steps.append(done_msg)
+        merged_state["agent_steps"] = list(steps)
+        proposal["agent_steps"] = list(steps)
         save_brand_state(merged_state)
 
-        return {
+        yield {
+            "event": "step",
+            "phase": "done",
+            "step": done_msg,
+            "index": len(steps),
+        }
+
+        result_payload = {
             "brand": merged_state,
             "proposal": proposal,
             "source": source,
+            "gemini_configured": gemini_configured,
+            "gemini_model": gemini_model,
             "cached": cached_entry is not None,
             "signals": signals,
             "signal_strength": signal_strength,
@@ -1970,6 +2070,68 @@ def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
             "merge_counts": merge_counts,
             "steps": merged_state["agent_steps"],
         }
+        yield {
+            "event": "complete",
+            "data": result_payload,
+        }
+
+
+@app.post("/api/onboard/url")
+def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
+    try:
+        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
+
+    final_result: dict[str, Any] | None = None
+    for event in _iter_onboarding_pipeline(req, normalized_url):
+        if event.get("event") == "complete":
+            final_result = event["data"]
+    if final_result is None:
+        raise HTTPException(status_code=500, detail="Onboarding pipeline did not complete")
+    return final_result
+
+
+@app.post("/api/onboard/url/stream")
+def onboard_from_url_stream(req: OnboardRequest, request: Request) -> Response:
+    """
+    Stream onboarding steps live as Server-Sent Events (SSE) or NDJSON lines:
+    1. Fetching DOM
+    2. Found N colours
+    3. Asking Gemini / Heuristic Engine
+    4. Drafting voice
+    5. Done (+ final complete payload)
+    """
+    try:
+        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
+
+    from fastapi.responses import StreamingResponse
+
+    def _event_stream() -> Any:
+        try:
+            for evt in _iter_onboarding_pipeline(req, normalized_url):
+                yield f"data: {json.dumps(evt)}\n\n"
+        except HTTPException as exc:
+            err_evt = {"event": "error", "status_code": exc.status_code, "detail": str(exc.detail)}
+            yield f"data: {json.dumps(err_evt)}\n\n"
+        except Exception as exc:
+            err_evt = {"event": "error", "status_code": 500, "detail": str(exc)}
+            yield f"data: {json.dumps(err_evt)}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/onboard/followup")
