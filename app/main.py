@@ -1302,6 +1302,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             or f"Agent-synthesized visual identity, typographic hierarchy, tone of voice, exemplary work, and guardrails for {host}."
         ),
         "onboarding_source": source,
+        "source_badge": source,
         "agent_steps": steps,
         "follow_up_questions": follow_up_questions,
         "logos": logos,
@@ -1372,6 +1373,7 @@ def merge_onboarding_proposal(
         merged[sec] = accepted_items + new_proposed
 
     merged["onboarding_source"] = proposal.get("onboarding_source", "heuristic")
+    merged["source_badge"] = proposal.get("onboarding_source", "heuristic")
     merged["agent_steps"] = proposal.get("agent_steps", [])
     merged["signal_strength"] = signal_strength
     merged["follow_up_questions"] = follow_up_questions
@@ -1381,6 +1383,7 @@ def merge_onboarding_proposal(
         "tagline": proposal.get("tagline"),
         "summary": proposal.get("summary"),
         "source": proposal.get("onboarding_source"),
+        "source_badge": proposal.get("onboarding_source"),
     }
 
     # Only update top-level brand identity if there were no accepted items yet
@@ -1395,6 +1398,34 @@ def merge_onboarding_proposal(
         "staged_proposed": staged_proposed_count,
     }
     return merged, counts
+
+
+def _log_gemini_failure(operation: str, model: str, exc: Exception, http_status: int | None = None) -> None:
+    """
+    Log Gemini failure with operation, model, HTTP status (if available), and exception class name.
+    Never logs request/response headers, body, or API keys.
+    """
+    status = http_status
+    if status is None:
+        resp_obj = getattr(exc, "response", None)
+        if resp_obj is not None:
+            status = getattr(resp_obj, "status_code", None)
+    exc_class = type(exc).__name__
+    if status is not None:
+        logger.warning(
+            "Gemini %s failed (model=%s, http_status=%s, exception=%s); falling back to heuristic",
+            operation,
+            model,
+            status,
+            exc_class,
+        )
+    else:
+        logger.warning(
+            "Gemini %s failed (model=%s, exception=%s); falling back to heuristic",
+            operation,
+            model,
+            exc_class,
+        )
 
 
 def call_gemini_for_onboarding(
@@ -1456,6 +1487,7 @@ def call_gemini_for_onboarding(
         },
     }
 
+    http_status: int | None = None
     try:
         with httpx.Client(timeout=18.0) as client:
             resp = client.post(
@@ -1466,6 +1498,14 @@ def call_gemini_for_onboarding(
                 },
                 json=body,
             )
+            http_status = getattr(resp, "status_code", None)
+            if http_status is not None and http_status >= 400:
+                resp.raise_for_status()
+                raise httpx.HTTPStatusError(
+                    f"HTTP {http_status}",
+                    request=getattr(resp, "request", None),
+                    response=resp,
+                )
             resp.raise_for_status()
             data = resp.json()
             candidates = data.get("candidates", [])
@@ -1476,7 +1516,8 @@ def call_gemini_for_onboarding(
                 return None
             parsed = _extract_json_block(parts[0]["text"])
             return parsed
-    except Exception:
+    except Exception as exc:
+        _log_gemini_failure("onboarding", model, exc, http_status=http_status)
         return None
 
 
@@ -1505,6 +1546,7 @@ def call_gemini_for_guidance(
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
         }
+        http_status: int | None = None
         try:
             with httpx.Client(timeout=12.0) as client:
                 resp = client.post(
@@ -1512,6 +1554,14 @@ def call_gemini_for_guidance(
                     headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
                     json=body,
                 )
+                http_status = getattr(resp, "status_code", None)
+                if http_status is not None and http_status >= 400:
+                    resp.raise_for_status()
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {http_status}",
+                        request=getattr(resp, "request", None),
+                        response=resp,
+                    )
                 resp.raise_for_status()
                 data = resp.json()
                 candidates = data.get("candidates", [])
@@ -1522,8 +1572,8 @@ def call_gemini_for_guidance(
                         guidance = str(parsed.get("agent_guidance", "")).strip()
                         if guidance:
                             return guidance, "gemini"
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_gemini_failure("guidance", model, exc, http_status=http_status)
 
     base_guidance = _synthesize_default_guidance(section, item, company)
     if context and context.strip():
@@ -2061,6 +2111,7 @@ def _iter_onboarding_pipeline(
             "brand": merged_state,
             "proposal": proposal,
             "source": source,
+            "source_badge": source,
             "gemini_configured": gemini_configured,
             "gemini_model": gemini_model,
             "cached": cached_entry is not None,
@@ -2531,6 +2582,7 @@ def call_gemini_for_brand_check(
         },
     }
 
+    http_status: int | None = None
     try:
         with httpx.Client(timeout=15.0) as client:
             resp = client.post(
@@ -2541,6 +2593,14 @@ def call_gemini_for_brand_check(
                 },
                 json=body,
             )
+            http_status = getattr(resp, "status_code", None)
+            if http_status is not None and http_status >= 400:
+                resp.raise_for_status()
+                raise httpx.HTTPStatusError(
+                    f"HTTP {http_status}",
+                    request=getattr(resp, "request", None),
+                    response=resp,
+                )
             resp.raise_for_status()
             data = resp.json()
             candidates = data.get("candidates", [])
@@ -2550,7 +2610,8 @@ def call_gemini_for_brand_check(
             if not parts or "text" not in parts[0]:
                 return None
             return _extract_json_block(parts[0]["text"])
-    except Exception:
+    except Exception as exc:
+        _log_gemini_failure("brand_check", model, exc, http_status=http_status)
         return None
 
 
@@ -3606,6 +3667,7 @@ def call_gemini_for_demo_launch_posts(
         },
     }
 
+    http_status: int | None = None
     try:
         with httpx.Client(timeout=12.0) as client:
             resp = client.post(
@@ -3616,6 +3678,14 @@ def call_gemini_for_demo_launch_posts(
                 },
                 json=body,
             )
+            http_status = getattr(resp, "status_code", None)
+            if http_status is not None and http_status >= 400:
+                resp.raise_for_status()
+                raise httpx.HTTPStatusError(
+                    f"HTTP {http_status}",
+                    request=getattr(resp, "request", None),
+                    response=resp,
+                )
             resp.raise_for_status()
             data = resp.json()
             candidates = data.get("candidates", [])
@@ -3629,7 +3699,8 @@ def call_gemini_for_demo_launch_posts(
             off_b = str(parsed.get("off_brand_post") or "").strip()
             if on_b and off_b:
                 return {"on_brand_post": on_b, "off_brand_post": off_b}
-    except Exception:
+    except Exception as exc:
+        _log_gemini_failure("demo_launch_posts", model, exc, http_status=http_status)
         return None
     return None
 

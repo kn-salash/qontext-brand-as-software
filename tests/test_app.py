@@ -2657,3 +2657,103 @@ def test_qontext_12_stream_onboarding_steps_live_and_truthful_gemini_vs_heuristi
     # 4. Also verify blocked SSRF URL returns 422 on /api/onboard/url/stream
     bad_stream = client.post("/api/onboard/url/stream", json={"url": "http://127.0.0.1:8000/", "fetch_live": True})
     assert bad_stream.status_code == 422
+
+
+def test_qontext_15_gemini_404_logs_status_and_exception_without_key_and_shows_heuristic_badge(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    Verify QONTEXT-15:
+    - Bare 'except Exception: return None' is replaced with structured logging of HTTP status
+      and exception class (never headers or GEMINI_API_KEY).
+    - A mocked Gemini 404 produces a log line with status 404 and exception class without the key,
+      and returns a heuristic source badge ('heuristic').
+    """
+    secret_gemini_key = "AIzaSySecretKeyNeverLogMe987654321"
+    monkeypatch.setenv("GEMINI_API_KEY", secret_gemini_key)
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gemini_404_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            req = main_module.httpx.Request("POST", str(url), headers=kwargs.get("headers"))
+            resp = main_module.httpx.Response(
+                404,
+                request=req,
+                json={"error": {"code": 404, "message": f"Model not found (key={secret_gemini_key})"}},
+            )
+            return resp
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_404_post)
+
+    with caplog.at_level("WARNING", logger="qontext"):
+        onboard_resp = client.post(
+            "/api/onboard/url",
+            json={"url": "https://stripe.com", "fetch_live": False},
+        )
+
+    assert onboard_resp.status_code == 200
+    data = onboard_resp.json()
+
+    # Shows heuristic source & badge when Gemini fails with 404
+    assert data["source"] == "heuristic"
+    assert data["source_badge"] == "heuristic"
+    assert data["brand"]["onboarding_source"] == "heuristic"
+    assert data["brand"]["source_badge"] == "heuristic"
+    assert data["proposal"]["onboarding_source"] == "heuristic"
+    assert data["proposal"]["source_badge"] == "heuristic"
+
+    # Log line records HTTP 404 and exception class (HTTPStatusError), and NEVER contains the API key or header name
+    qontext_logs = [rec.getMessage() for rec in caplog.records if rec.name == "qontext"]
+    assert len(qontext_logs) >= 1
+    matching_404_logs = [
+        msg for msg in qontext_logs if "404" in msg and "HTTPStatusError" in msg
+    ]
+    assert len(matching_404_logs) >= 1, f"Expected log with 404 and HTTPStatusError, got: {qontext_logs}"
+    for rec in caplog.records:
+        msg = rec.getMessage()
+        assert secret_gemini_key not in msg
+        assert "x-goog-api-key" not in msg.lower()
+    assert secret_gemini_key not in onboard_resp.text
+
+    # Also verify guidance enhancement, brand check, and demo launch post log 404 + exception class without key
+    caplog.clear()
+    main_module.reset_rate_limits_and_cache()
+    with caplog.at_level("WARNING", logger="qontext"):
+        g_resp = client.post(
+            "/api/brand/guidance/enhance",
+            json={"section": "colors", "item_id": "col-1"},
+        )
+        c_resp = client.post(
+            "/api/check",
+            json={"content": "Taste codified for every agent you run."},
+        )
+        d_resp = client.post(
+            "/api/demo/launch-post",
+            json={"format": "copy"},
+        )
+
+    assert g_resp.status_code == 200
+    assert g_resp.json()["source"] == "heuristic"
+    assert c_resp.status_code == 200
+    assert c_resp.json()["source"] == "heuristic"
+    assert d_resp.status_code == 200
+    assert d_resp.json()["source"] == "heuristic"
+
+    other_logs = [rec.getMessage() for rec in caplog.records if rec.name == "qontext"]
+    assert len(other_logs) >= 3
+    for msg in other_logs:
+        assert "404" in msg
+        assert "HTTPStatusError" in msg
+        assert secret_gemini_key not in msg
+        assert "x-goog-api-key" not in msg.lower()
+
+    # Verify UI HTML and JS include the gemini/heuristic source badges
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    assert 'id="brandSourceBadge"' in html_resp.text
+    assert 'id="onboardSourceBadge"' in html_resp.text
+    assert 'id="proposalSourceBadge"' in html_resp.text
+    assert "data-source-badge=" in html_resp.text

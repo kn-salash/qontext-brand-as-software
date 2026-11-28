@@ -505,25 +505,30 @@
     }
 
     const rawSource = String(
-      meta.source || (brand && brand.onboarding_source) || "seed"
+      meta.source_badge || meta.source || (brand && (brand.source_badge || brand.onboarding_source)) || "seed"
     )
       .trim()
       .toLowerCase();
 
-    const sourceBadge = document.getElementById("brandSourceBadge");
-    if (sourceBadge) {
-      sourceBadge.textContent = `SOURCE: ${rawSource.toUpperCase()}`;
+    const applyBadgeStyle = (el) => {
+      if (!el) return;
+      el.textContent = `SOURCE: ${rawSource.toUpperCase()}`;
+      el.setAttribute("data-source-badge", rawSource);
       if (rawSource === "gemini") {
-        sourceBadge.style.backgroundColor = "var(--pass)";
-        sourceBadge.style.color = "var(--sheet)";
+        el.style.backgroundColor = "var(--pass)";
+        el.style.color = "var(--sheet)";
       } else if (rawSource === "heuristic") {
-        sourceBadge.style.backgroundColor = "var(--yellow)";
-        sourceBadge.style.color = "var(--ink)";
+        el.style.backgroundColor = "var(--yellow)";
+        el.style.color = "var(--ink)";
       } else {
-        sourceBadge.style.backgroundColor = "var(--ink)";
-        sourceBadge.style.color = "var(--sheet)";
+        el.style.backgroundColor = "var(--ink)";
+        el.style.color = "var(--sheet)";
       }
-    }
+    };
+
+    applyBadgeStyle(document.getElementById("brandSourceBadge"));
+    applyBadgeStyle(document.getElementById("onboardSourceBadge"));
+    applyBadgeStyle(document.getElementById("proposalSourceBadge"));
 
     const dot = document.getElementById("geminiDot");
     const txt = document.getElementById("geminiStatusText");
