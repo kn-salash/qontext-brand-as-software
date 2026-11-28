@@ -1172,3 +1172,144 @@ def test_qontext_14_onboard_caches_by_normalized_url(
     assert second.json()["cached"] is True
     assert second.json()["proposal"]["company_name"] == "Cached Veloce"
     assert gemini_calls == 1
+
+
+def test_qontext_2_url_onboarding_proposes_colours_type_voice_rules_and_user_accepts_or_edits_each(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-2:
+    Paste a company URL; Gemini proposes colours, type, voice and do/don't rules;
+    the user accepts or edits each.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+    gemini_proposal_payload = {
+        "company_name": "Atelier Orbit",
+        "tagline": "Precision spatial computing interfaces.",
+        "summary": "High-contrast warm editorial grid with cobalt accents.",
+        "colors": [
+            {
+                "name": "Orbit Cobalt",
+                "hex": "#1E40AF",
+                "role": "Primary Accent",
+                "usage": "Primary buttons and active links.",
+                "agent_guidance": "Bind to --brand-orbit-cobalt for primary triggers.",
+                "confidence": 0.96,
+            }
+        ],
+        "typography": [
+            {
+                "role": "Display Headlines",
+                "family": "Fraunces",
+                "fallback": "Georgia, serif",
+                "weight": "600",
+                "scale": "3rem / 1.08 line-height",
+                "usage": "Hero titles",
+                "agent_guidance": "Set all H1 headings in Fraunces sentence case.",
+            }
+        ],
+        "voice": [
+            {
+                "pillar": "Tactile Clarity",
+                "description": "Use concrete spatial nouns and measurable latency numbers.",
+                "example": "Render 120fps spatial canvases with zero frame drops.",
+                "agent_guidance": "Lead with measurable outcomes.",
+            }
+        ],
+        "rules": [
+            {
+                "category": "Colour & Contrast",
+                "do": "Keep 85% of surfaces in warm neutral canvas.",
+                "dont": "Never layer neon gradients behind body text.",
+                "agent_guidance": "Verify >= 7:1 contrast on body text.",
+            }
+        ],
+    }
+
+    class DummyGeminiOnboardingResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": json.dumps(gemini_proposal_payload)}]
+                        }
+                    }
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            return DummyGeminiOnboardingResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_post)
+
+    # 1. Paste company URL -> Gemini proposes colours, type, voice, and do/don't rules
+    onboard_resp = client.post(
+        "/api/onboard/url",
+        json={"url": "https://atelier-orbit.io", "fetch_live": False},
+    )
+    assert onboard_resp.status_code == 200
+    onboard_data = onboard_resp.json()
+    assert onboard_data["source"] == "gemini"
+    proposal = onboard_data["proposal"]
+    for key in ("colors", "typography", "voice", "rules"):
+        assert len(proposal[key]) >= 1
+        assert all(item["status"] == "proposed" for item in proposal[key])
+
+    brand = onboard_data["brand"]
+    prop_color = next(c for c in brand["colors"] if c["name"] == "Orbit Cobalt")
+    prop_type = next(t for t in brand["typography"] if t["family"] == "Fraunces")
+    prop_voice = next(v for v in brand["voice"] if v["pillar"] == "Tactile Clarity")
+    prop_rule = next(r for r in brand["rules"] if r["category"] == "Colour & Contrast")
+
+    assert prop_color["status"] == "proposed"
+    assert prop_type["status"] == "proposed"
+    assert prop_voice["status"] == "proposed"
+    assert prop_rule["status"] == "proposed"
+
+    # 2. User accepts colour via POST /api/brand/colors/{id}/accept
+    acc_color = client.post(f"/api/brand/colors/{prop_color['id']}/accept")
+    assert acc_color.status_code == 200
+    assert acc_color.json()["item"]["status"] == "accepted"
+
+    # 3. User edits and accepts typography via PATCH /api/brand/typography/{id}
+    edit_type = client.patch(
+        f"/api/brand/typography/{prop_type['id']}",
+        json={"family": "Fraunces Variable", "weight": "500 / 600", "status": "accepted"},
+    )
+    assert edit_type.status_code == 200
+    assert edit_type.json()["item"]["family"] == "Fraunces Variable"
+    assert edit_type.json()["item"]["status"] == "accepted"
+
+    # 4. User edits and accepts voice via POST /api/brand/voice/{id}/accept with payload edits
+    edit_voice = client.post(
+        f"/api/brand/voice/{prop_voice['id']}/accept",
+        json={"pillar": "Tactile Spatial Clarity", "example": "Sub-millisecond spatial response."},
+    )
+    assert edit_voice.status_code == 200
+    assert edit_voice.json()["item"]["pillar"] == "Tactile Spatial Clarity"
+    assert edit_voice.json()["item"]["status"] == "accepted"
+
+    # 5. User edits and accepts do/don't rule via PATCH /api/brand/rules/{id}
+    edit_rule = client.patch(
+        f"/api/brand/rules/{prop_rule['id']}",
+        json={
+            "do": "Keep 90% of surfaces in warm neutral canvas.",
+            "dont": "Never use multi-stop neon gradients.",
+            "status": "accepted",
+        },
+    )
+    assert edit_rule.status_code == 200
+    assert edit_rule.json()["item"]["do"] == "Keep 90% of surfaces in warm neutral canvas."
+    assert edit_rule.json()["item"]["status"] == "accepted"

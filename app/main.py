@@ -860,6 +860,27 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             item["agent_guidance"] = _synthesize_default_guidance("colors", item, company_name)
         colors.append(item)
 
+    if not colors:
+        default_colors = [
+            ("Obsidian Ink", "#0B0C0E", "Primary Ink & Dark Surface", "Headlines, primary navigation, and dark containers."),
+            ("Warm Alabaster", "#F7F5F0", "Primary Canvas Background", "Default light canvas and editorial breathing room."),
+            ("Signal Accent", "#FF4F1F", "Brand Accent & Primary CTA", "Primary interactive buttons and active indicators (<10% viewport)."),
+            ("Graphite Slate", "#5C6068", "Secondary Copy & Hairlines", "Supporting metadata, captions, and 1px structural dividers."),
+        ]
+        for idx, (c_name, c_hex, c_role, c_usage) in enumerate(default_colors, start=1):
+            item = {
+                "id": f"col-{uuid.uuid4().hex[:6]}-{idx}",
+                "name": f"{company_name} {c_name}",
+                "hex": c_hex,
+                "role": c_role,
+                "usage": c_usage,
+                "agent_guidance": "",
+                "confidence": 0.92,
+                "status": "proposed",
+            }
+            item["agent_guidance"] = _synthesize_default_guidance("colors", item, company_name)
+            colors.append(item)
+
     primary_dark = colors[0]["hex"] if colors else "#0B0C0E"
     primary_light = colors[1]["hex"] if len(colors) > 1 else "#F7F5F0"
     primary_accent = colors[2]["hex"] if len(colors) > 2 else "#FF4F1F"
@@ -928,6 +949,27 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             item["agent_guidance"] = _synthesize_default_guidance("typography", item, company_name)
         typography.append(item)
 
+    if not typography:
+        default_typo = [
+            ("Display & Headlines", "Plus Jakarta Sans", "system-ui, sans-serif", "600 / 700", "2.75rem / 1.12 line-height / -0.025em tracking", f"Hero statements and primary section headings for {company_name}."),
+            ("UI & Body Copy", "Inter", "system-ui, sans-serif", "400 / 500", "1.0rem / 1.6 line-height / -0.01em tracking", "Core interface controls, paragraphs, and documentation."),
+            ("Technical Specs & Tokens", "JetBrains Mono", "monospace", "500", "0.8125rem / 1.45 line-height / 0em tracking", "Code blocks, token identifiers, and tabular metrics."),
+        ]
+        for idx, (t_role, t_fam, t_fb, t_wt, t_sc, t_use) in enumerate(default_typo, start=1):
+            item = {
+                "id": f"typ-{uuid.uuid4().hex[:6]}-{idx}",
+                "role": t_role,
+                "family": t_fam,
+                "fallback": t_fb,
+                "weight": t_wt,
+                "scale": t_sc,
+                "usage": t_use,
+                "agent_guidance": "",
+                "status": "proposed",
+            }
+            item["agent_guidance"] = _synthesize_default_guidance("typography", item, company_name)
+            typography.append(item)
+
     voice = []
     for idx, v in enumerate(payload.get("voice", [])[:4], start=1):
         item = {
@@ -941,6 +983,23 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
         if not item["agent_guidance"]:
             item["agent_guidance"] = _synthesize_default_guidance("voice", item, company_name)
         voice.append(item)
+
+    if not voice:
+        default_voice = [
+            ("Concrete & Practitioner-First", f"Speak directly to builders using {company_name}'s domain vocabulary without fluff.", f"{company_name} turns complex workflows into deterministic outcomes."),
+            ("Confident Restraint", "Let product evidence and clear metrics carry the narrative instead of hype adjectives.", "Ship on-brand interfaces backed by verifiable design tokens."),
+        ]
+        for idx, (v_pil, v_desc, v_ex) in enumerate(default_voice, start=1):
+            item = {
+                "id": f"voi-{uuid.uuid4().hex[:6]}-{idx}",
+                "pillar": v_pil,
+                "description": v_desc,
+                "example": v_ex,
+                "agent_guidance": "",
+                "status": "proposed",
+            }
+            item["agent_guidance"] = _synthesize_default_guidance("voice", item, company_name)
+            voice.append(item)
 
     raw_examples = payload.get("examples", [])
     examples = []
@@ -1002,6 +1061,24 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
         if not item["agent_guidance"]:
             item["agent_guidance"] = _synthesize_default_guidance("rules", item, company_name)
         rules.append(item)
+
+    if not rules:
+        default_rules = [
+            ("Colour Discipline", f"Anchor 85% of layouts in {primary_light} and {primary_dark}, reserving {primary_accent} for focal actions.", f"Never combine {primary_accent} with competing neon gradients or low-contrast text."),
+            ("Typographic Hierarchy", f"Set {typography[0]['family']} headlines in sentence case with tight tracking.", "Never set full sentences in ALL CAPS or center-align long body paragraphs."),
+            ("Tone of Voice", "State capabilities with specific mechanisms and measurable user outcomes.", "Avoid generic AI clichés ('supercharge', 'unleash', 'magic') or exclamation points."),
+        ]
+        for idx, (r_cat, r_do, r_dont) in enumerate(default_rules, start=1):
+            item = {
+                "id": f"rul-{uuid.uuid4().hex[:6]}-{idx}",
+                "category": r_cat,
+                "do": r_do,
+                "dont": r_dont,
+                "agent_guidance": "",
+                "status": "proposed",
+            }
+            item["agent_guidance"] = _synthesize_default_guidance("rules", item, company_name)
+            rules.append(item)
 
     raw_questions = payload.get("follow_up_questions")
     follow_up_questions: list[dict[str, Any]] = []
@@ -1917,6 +1994,13 @@ def update_section_item(section: str, item_id: str, req: ItemUpdateRequest) -> d
 
         save_brand_state(state)
         return {"item": item, "brand": state}
+
+
+@app.post("/api/brand/{section}/{item_id}/accept")
+def accept_section_item(section: str, item_id: str, req: ItemUpdateRequest | None = None) -> dict[str, Any]:
+    body = req.model_dump(exclude_none=True) if req else {}
+    body["status"] = "accepted"
+    return update_section_item(section, item_id, ItemUpdateRequest(**body))
 
 
 @app.post("/api/brand/{section}")

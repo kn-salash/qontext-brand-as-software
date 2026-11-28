@@ -2,6 +2,7 @@
   let currentBrand = null;
   let exportPayload = null;
   let activeExportTab = "markdown";
+  let showProposedOnly = false;
   let modalState = {
     mode: "edit", // "edit" | "add"
     section: "colors",
@@ -92,15 +93,25 @@
     return `<span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded-full font-medium ${cls}">${escapeHtml(st)}</span>`;
   }
 
+  function filterVisibleItems(items) {
+    if (!showProposedOnly) return items;
+    return (items || []).filter((item) => item.status === "proposed");
+  }
+
   function actionFooterHtml(section, item) {
+    const isAccepted = item.status === "accepted";
+    const acceptLabel = isAccepted ? "✓ Accepted" : "✓ Accept";
+    const acceptCls = isAccepted
+      ? "border-emerald-700/40 bg-emerald-700 text-white"
+      : "border-emerald-600/30 bg-emerald-50 hover:bg-emerald-100 text-emerald-900";
     return `
       <div class="mt-4 pt-3 border-t border-[#0B0C0E]/10 flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5">
           <button
             data-status-toggle="${section}:${item.id}:accepted"
-            class="px-2 py-1 rounded text-[11px] font-mono-code border border-emerald-600/30 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 transition"
+            class="px-2 py-1 rounded text-[11px] font-mono-code border ${acceptCls} transition"
             title="Accept into active agent system"
-          >✓ Accept</button>
+          >${acceptLabel}</button>
           <button
             data-edit-item="${section}:${item.id}"
             class="px-2.5 py-1 rounded text-[11px] font-mono-code border border-[#0B0C0E]/20 hover:border-[#0B0C0E] bg-[#F7F5F0] text-[#0B0C0E] transition"
@@ -393,16 +404,39 @@
     document.getElementById("metaTaglineInput").value = brand.tagline || "";
     document.getElementById("metaSummaryInput").value = brand.summary || "";
 
-    // Counts
+    // Counts & Proposal Review Banner
     const sections = ["logos", "colors", "typography", "voice", "examples", "rules"];
     let total = 0;
+    let totalProposed = 0;
+    const proposedBySec = {};
     sections.forEach((sec) => {
-      const len = (brand[sec] || []).length;
+      const items = brand[sec] || [];
+      const len = items.length;
+      const propLen = items.filter((i) => i.status === "proposed").length;
       total += len;
+      totalProposed += propLen;
+      proposedBySec[sec] = propLen;
       const badge = document.getElementById(`count-${sec}`);
-      if (badge) badge.textContent = String(len);
+      if (badge) badge.textContent = propLen > 0 ? `${len} (${propLen} new)` : String(len);
     });
     document.getElementById("totalTokenCountBadge").textContent = `${total} items`;
+
+    const proposalBanner = document.getElementById("proposalReviewBanner");
+    const proposalSummary = document.getElementById("proposalReviewSummary");
+    if (proposalBanner && proposalSummary) {
+      if (totalProposed > 0) {
+        proposalBanner.classList.remove("hidden");
+        proposalSummary.textContent =
+          `${totalProposed} proposed (${proposedBySec.colors || 0} colours, ${proposedBySec.typography || 0} type, ${proposedBySec.voice || 0} voice, ${proposedBySec.rules || 0} do/don't rules, ${proposedBySec.logos || 0} logos, ${proposedBySec.examples || 0} examples)`;
+      } else {
+        proposalBanner.classList.add("hidden");
+        if (showProposedOnly) {
+          showProposedOnly = false;
+          const filterBtn = document.getElementById("filterProposedToggleBtn");
+          if (filterBtn) filterBtn.textContent = "Filter: All Items";
+        }
+      }
+    }
 
     // Agent steps
     const stepsList = document.getElementById("agentStepsList");
@@ -456,12 +490,12 @@
       }
     }
 
-    renderLogos(brand.logos || []);
-    renderColors(brand.colors || []);
-    renderTypography(brand.typography || []);
-    renderVoice(brand.voice || []);
-    renderExamples(brand.examples || []);
-    renderRules(brand.rules || []);
+    renderLogos(filterVisibleItems(brand.logos || []));
+    renderColors(filterVisibleItems(brand.colors || []));
+    renderTypography(filterVisibleItems(brand.typography || []));
+    renderVoice(filterVisibleItems(brand.voice || []));
+    renderExamples(filterVisibleItems(brand.examples || []));
+    renderRules(filterVisibleItems(brand.rules || []));
     renderLiveSpecimen(brand);
   }
 
@@ -719,8 +753,8 @@
       }
     });
 
-    // Accept All button
-    document.getElementById("acceptAllBtn").addEventListener("click", async () => {
+    // Accept All button (header + proposal review banner)
+    async function triggerAcceptAll() {
       const res = await fetch("/api/brand/accept-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -731,7 +765,23 @@
         renderBrand(data.brand);
         showToast("All proposed items accepted into Brand Home");
       }
-    });
+    }
+    document.getElementById("acceptAllBtn").addEventListener("click", triggerAcceptAll);
+    const bannerAcceptAllBtn = document.getElementById("bannerAcceptAllBtn");
+    if (bannerAcceptAllBtn) {
+      bannerAcceptAllBtn.addEventListener("click", triggerAcceptAll);
+    }
+
+    const filterProposedToggleBtn = document.getElementById("filterProposedToggleBtn");
+    if (filterProposedToggleBtn) {
+      filterProposedToggleBtn.addEventListener("click", () => {
+        showProposedOnly = !showProposedOnly;
+        filterProposedToggleBtn.textContent = showProposedOnly ? "Filter: Proposed Only" : "Filter: All Items";
+        if (currentBrand) {
+          renderBrand(currentBrand);
+        }
+      });
+    }
 
     // Add item buttons
     document.querySelectorAll(".open-add-modal-btn").forEach((btn) => {
