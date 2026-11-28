@@ -636,3 +636,101 @@ def test_ssrf_redirect_hops_rechecked_and_blocked(
     resp2 = client.post("/api/onboard/url", json={"url": "https://public.example.com", "fetch_live": True})
     assert resp2.status_code == 422
     assert fetched_urls == ["https://public.example.com", "https://hop2.example.com/step"]
+
+
+def test_logo_svg_sanitization_strips_xss_handlers_scripts_hrefs_and_foreignobject(
+    client: TestClient,
+) -> None:
+    """
+    Verify QONTEXT-9: POST /api/brand/logos and PATCH /api/brand/logos/{id} must sanitize SVG
+    payloads on save by stripping <script>, on* event handlers, javascript:/external hrefs,
+    and <foreignObject>, while keeping valid vector geometry intact.
+    """
+    malicious_svg = (
+        '<svg viewBox="0 0 64 64" onload="alert(1)" ONERROR=alert(document.cookie)>'
+        '<script>alert("xss")</script>'
+        '<foreignObject width="64" height="64">'
+        '<body xmlns="http://www.w3.org/1999/xhtml"><iframe src="javascript:alert(2)"></iframe></body>'
+        "</foreignObject>"
+        '<a href="javascript:alert(3)" xlink:href="https://evil.example.com/payload.svg">'
+        '<circle cx="32" cy="32" r="20" fill="#FF4F1F" onclick="evil()" onmouseover=\'steal()\' />'
+        "</a>"
+        '<image href="https://evil.example.com/beacon.png" xlink:href="data:text/html,<script>alert(4)</script>" />'
+        '<use href="#local-symbol" />'
+        "</svg>"
+    )
+
+    post_resp = client.post(
+        "/api/brand/logos",
+        json={
+            "name": "Untrusted Upload Mark",
+            "variant": "Security Test Lockup",
+            "svg": malicious_svg,
+            "background": "#F7F5F0",
+            "clearspace": "16px",
+        },
+    )
+    assert post_resp.status_code == 200
+    saved_item = post_resp.json()["item"]
+    stored_svg = saved_item["svg"]
+
+    # Safe vector geometry and local fragment reference remain intact
+    assert stored_svg.startswith("<svg")
+    assert 'xmlns="http://www.w3.org/2000/svg"' in stored_svg
+    assert '<circle cx="32" cy="32" r="20" fill="#FF4F1F"' in stored_svg
+    assert 'href="#local-symbol"' in stored_svg
+
+    # All XSS vectors are stripped before persistence
+    lower_svg = stored_svg.lower()
+    assert "<script" not in lower_svg
+    assert "foreignobject" not in lower_svg
+    assert "<iframe" not in lower_svg
+    assert "onload" not in lower_svg
+    assert "onerror" not in lower_svg
+    assert "onclick" not in lower_svg
+    assert "onmouseover" not in lower_svg
+    assert "javascript:" not in lower_svg
+    assert "evil.example.com" not in lower_svg
+    assert "data:text/html" not in lower_svg
+
+    # Verify GET /api/brand returns the persisted sanitized SVG without handlers
+    brand_logos = client.get("/api/brand").json()["brand"]["logos"]
+    persisted_logo = next(l for l in brand_logos if l["id"] == saved_item["id"])
+    assert "onerror" not in persisted_logo["svg"].lower()
+    assert "<script" not in persisted_logo["svg"].lower()
+    assert "foreignobject" not in persisted_logo["svg"].lower()
+
+    # Verify PATCH /api/brand/logos/{id} also sanitizes updated SVG payloads
+    patch_payload = (
+        '<svg viewBox="0 0 32 32" onfocus="alert(9)">'
+        '<script type="text/javascript">fetch("https://evil.tld")</script>'
+        '<foreignObject><div onclick="bad()">x</div></foreignObject>'
+        '<rect x="4" y="4" width="24" height="24" fill="#0B0C0E" onauxclick="hack()" '
+        'href="http://attacker.tld/x" />'
+        "</svg>"
+    )
+    patch_resp = client.patch(
+        f"/api/brand/logos/{saved_item['id']}",
+        json={"svg": patch_payload},
+    )
+    assert patch_resp.status_code == 200
+    patched_svg = patch_resp.json()["item"]["svg"]
+    assert '<rect x="4" y="4" width="24" height="24" fill="#0B0C0E"' in patched_svg
+    assert "onfocus" not in patched_svg.lower()
+    assert "onauxclick" not in patched_svg.lower()
+    assert "onclick" not in patched_svg.lower()
+    assert "<script" not in patched_svg.lower()
+    assert "foreignobject" not in patched_svg.lower()
+    assert "attacker.tld" not in patched_svg.lower()
+
+
+def test_frontend_renders_logos_via_img_data_uri_and_not_raw_svg_innerhtml(
+    client: TestClient,
+) -> None:
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    js_code = js_resp.text
+    assert "data:image/svg+xml" in js_code
+    assert "<img" in js_code
+    assert "${svgContent}" not in js_code
+    assert "${logoSvg}" not in js_code

@@ -68,6 +68,19 @@
       .replace(/"/g, "&quot;");
   }
 
+  const DEFAULT_LOGO_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><rect x="8" y="8" width="48" height="48" rx="12" fill="#0B0C0E"/><circle cx="32" cy="32" r="12" stroke="#FF4F1F" stroke-width="4"/></svg>';
+
+  function svgToDataUri(rawSvg) {
+    let svg = String(rawSvg || "").trim();
+    if (!svg.toLowerCase().startsWith("<svg")) {
+      svg = DEFAULT_LOGO_SVG;
+    } else if (!/xmlns\s*=/i.test(svg)) {
+      svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  }
+
   function statusBadgeHtml(status) {
     const st = status || "accepted";
     const cls =
@@ -124,9 +137,7 @@
     container.innerHTML = logos
       .map((item) => {
         const bg = item.background || "#F7F5F0";
-        const svgContent = item.svg && item.svg.trim().startsWith("<svg")
-          ? item.svg
-          : `<svg viewBox="0 0 64 64" fill="none"><rect x="8" y="8" width="48" height="48" rx="12" fill="#0B0C0E"/><circle cx="32" cy="32" r="12" stroke="#FF4F1F" stroke-width="4"/></svg>`;
+        const dataUri = svgToDataUri(item.svg);
         return `
           <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
             <div>
@@ -134,7 +145,11 @@
                 class="logo-preview-frame h-32 rounded-lg border border-[#0B0C0E]/15 flex items-center justify-center mb-4 relative overflow-hidden"
                 style="background-color: ${escapeHtml(bg)};"
               >
-                ${svgContent}
+                <img
+                  src='${escapeHtml(dataUri)}'
+                  alt="${escapeHtml(item.name || "Brand Logo")}"
+                  class="logo-preview-img"
+                />
                 <span class="absolute bottom-2 right-2 font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-white">${escapeHtml(bg)}</span>
               </div>
               <div class="flex items-start justify-between gap-2">
@@ -322,6 +337,7 @@
     const headFont = (brand.typography && brand.typography[0] && brand.typography[0].family) || "Instrument Serif";
     const voiceSample = (brand.voice && brand.voice[0] && brand.voice[0].example) || brand.tagline;
     const logoSvg = (brand.logos && brand.logos[0] && brand.logos[0].svg) || "";
+    const logoDataUri = svgToDataUri(logoSvg);
 
     container.style.backgroundColor = lightHex;
     container.style.color = darkHex;
@@ -329,7 +345,9 @@
     container.innerHTML = `
       <div class="space-y-3">
         <div class="flex items-center justify-between">
-          <div class="w-8 h-8 flex items-center justify-center overflow-hidden rounded">${logoSvg}</div>
+          <div class="w-8 h-8 flex items-center justify-center overflow-hidden rounded">
+            <img src='${escapeHtml(logoDataUri)}' alt="${escapeHtml(brand.company_name || "Brand")}" class="w-full h-full object-contain" />
+          </div>
           <span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded" style="background:${darkHex};color:${lightHex}">
             ${escapeHtml(brand.company_name)}
           </span>

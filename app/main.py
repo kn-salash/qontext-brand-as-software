@@ -110,17 +110,128 @@ def _load_seed_presets() -> list[dict[str, Any]]:
     return data.get("presets", [])
 
 
+DANGEROUS_SVG_TAGS = (
+    "script",
+    "foreignobject",
+    "iframe",
+    "object",
+    "embed",
+    "applet",
+    "meta",
+    "link",
+)
+
+
+def sanitize_svg(raw_svg: str, fallback_svg: str | None = None) -> str:
+    """
+    Sanitize an SVG payload before saving to prevent stored XSS.
+    Strips <script>, <foreignObject> (and other active embedding tags),
+    all on* event handler attributes, and javascript:/data:/external href/src/xlink:href attributes.
+    """
+    cleaned = (raw_svg or "").strip()
+    if not cleaned:
+        return fallback_svg or _generate_brand_monogram_svg("Q", "#0B0C0E", "#F7F5F0", "#FF4F1F")
+
+    svg_match = re.search(r"<svg\b[^>]*>.*?</svg>", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    if not svg_match:
+        svg_self = re.search(r"<svg\b[^>]*/>", cleaned, flags=re.IGNORECASE | re.DOTALL)
+        if svg_self:
+            cleaned = svg_self.group(0)
+        elif not cleaned.lower().startswith("<svg"):
+            return fallback_svg or _generate_brand_monogram_svg("Q", "#0B0C0E", "#F7F5F0", "#FF4F1F")
+    else:
+        cleaned = svg_match.group(0)
+
+    # 1. Strip dangerous paired and self-closing/unclosed tags (<script>, <foreignObject>, etc.)
+    for tag in DANGEROUS_SVG_TAGS:
+        cleaned = re.sub(
+            rf"<\s*{tag}\b[^>]*>.*?<\s*/\s*{tag}\s*>",
+            "",
+            cleaned,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        cleaned = re.sub(
+            rf"<\s*/?\s*{tag}\b[^>]*/?>",
+            "",
+            cleaned,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+
+    # 2. Strip all on* event attributes (quoted or unquoted)
+    cleaned = re.sub(
+        r"""\s+on[a-zA-Z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)""",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+
+    # 3. Strip unsafe or external href / xlink:href / src / action / formaction attributes (allow only local #fragment refs)
+    def _clean_href_attr(match: re.Match[str]) -> str:
+        raw_val = match.group("val")
+        if (raw_val.startswith('"') and raw_val.endswith('"')) or (
+            raw_val.startswith("'") and raw_val.endswith("'")
+        ):
+            val = raw_val[1:-1]
+        else:
+            val = raw_val
+        unescaped = html.unescape(val).strip()
+        normalized = re.sub(r"[\s\x00-\x1f]+", "", unescaped).lower()
+        if normalized.startswith("#") and not any(
+            bad in normalized for bad in ("javascript:", "data:", "vbscript:", "http:", "https:", "//")
+        ):
+            return match.group(0)
+        return ""
+
+    cleaned = re.sub(
+        r"""\s+(?:(?:xlink:)?href|src|action|formaction)\s*=\s*(?P<val>"[^"]*"|'[^']*'|[^\s"'=<>`]+)""",
+        _clean_href_attr,
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+
+    # 4. Strip url(...) references inside attributes/styles that point to javascript:, data:, or external URLs
+    def _clean_css_url(match: re.Match[str]) -> str:
+        inner = html.unescape(match.group(1)).strip().strip("\"'").strip()
+        norm_inner = re.sub(r"[\s\x00-\x1f]+", "", inner).lower()
+        if norm_inner.startswith("#"):
+            return match.group(0)
+        return "none"
+
+    cleaned = re.sub(
+        r"url\(\s*([^)]*?)\s*\)",
+        _clean_css_url,
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+
+    # Ensure xmlns is present for standalone <img src="data:image/svg+xml,..."> rendering
+    if "xmlns=" not in cleaned.lower():
+        cleaned = re.sub(
+            r"^<svg\b",
+            '<svg xmlns="http://www.w3.org/2000/svg"',
+            cleaned,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    return cleaned
+
+
 def _ensure_brand_sections(state: dict[str, Any]) -> dict[str, Any]:
     """Ensure all required brand home sections and agent_guidance fields exist on state."""
     presets = _load_seed_presets()
     default_preset = presets[0] if presets else {}
 
+    company_name = state.get("company_name", "Brand")
     for sec in VALID_SECTIONS:
         if sec not in state or not isinstance(state[sec], list):
             state[sec] = copy.deepcopy(default_preset.get(sec, []))
         for item in state[sec]:
+            if sec == "logos":
+                fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+                item["svg"] = sanitize_svg(str(item.get("svg") or ""), fallback_svg=fallback_svg)
             if not item.get("agent_guidance"):
-                item["agent_guidance"] = _synthesize_default_guidance(sec, item, state.get("company_name", "Brand"))
+                item["agent_guidance"] = _synthesize_default_guidance(sec, item, company_name)
             if item.get("status") not in VALID_STATUSES:
                 item["status"] = "accepted"
     if "follow_up_questions" not in state or not isinstance(state["follow_up_questions"], list):
@@ -586,9 +697,8 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
     if raw_logos:
         for idx, lg in enumerate(raw_logos[:4], start=1):
             bg_val = str(lg.get("background") or primary_light).strip()
-            svg_val = str(lg.get("svg") or "").strip()
-            if not svg_val.startswith("<svg"):
-                svg_val = _generate_brand_monogram_svg(company_name, primary_dark, primary_light, primary_accent)
+            fallback_svg = _generate_brand_monogram_svg(company_name, primary_dark, primary_light, primary_accent)
+            svg_val = sanitize_svg(str(lg.get("svg") or "").strip(), fallback_svg=fallback_svg)
             item = {
                 "id": str(lg.get("id") or f"log-{uuid.uuid4().hex[:6]}-{idx}"),
                 "name": str(lg.get("name") or f"{company_name} Primary Mark"),
@@ -1568,6 +1678,10 @@ def update_section_item(section: str, item_id: str, req: ItemUpdateRequest) -> d
             bg_val = "#" + bg_val
         if re.match(r"^#[0-9A-F]{6}$", bg_val):
             updates["background"] = bg_val
+    if section == "logos" and "svg" in updates:
+        company_name = state.get("company_name", "Brand")
+        fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+        updates["svg"] = sanitize_svg(str(updates["svg"] or ""), fallback_svg=fallback_svg)
 
     for k, v in updates.items():
         item[k] = v.strip() if isinstance(v, str) else v
@@ -1591,9 +1705,8 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
             bg_val = "#" + bg_val
         if not re.match(r"^#[0-9A-F]{6}$", bg_val):
             bg_val = "#F7F5F0"
-        svg_val = str(payload.get("svg") or "").strip()
-        if not svg_val:
-            svg_val = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+        fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+        svg_val = sanitize_svg(str(payload.get("svg") or "").strip(), fallback_svg=fallback_svg)
         item = {
             "id": new_id,
             "name": payload.get("name") or f"{company_name} Mark",

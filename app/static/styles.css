@@ -69,10 +69,12 @@ body {
   border: 1px solid #FECACA;
 }
 
-.logo-preview-frame svg {
+.logo-preview-frame svg,
+.logo-preview-frame img {
   width: 68px;
   height: 68px;
   display: block;
+  object-fit: contain;
 }
 
 /* Custom subtle scrollbars */
