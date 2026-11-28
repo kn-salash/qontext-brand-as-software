@@ -2757,3 +2757,197 @@ def test_qontext_15_gemini_404_logs_status_and_exception_without_key_and_shows_h
     assert 'id="onboardSourceBadge"' in html_resp.text
     assert 'id="proposalSourceBadge"' in html_resp.text
     assert "data-source-badge=" in html_resp.text
+
+
+def test_qontext_16_free_brand_drift_score_from_any_url_without_gemini_key_and_fix_it_onboarding(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-16:
+    - Without an account, paste a URL (through the SSRF-safe fetch) and get one big score
+      for how far the site drifts from the stored brand, with the top 5 deviations and
+      'Fix it' into onboarding.
+    - Done when the Qontext preset produces a score and deviations without a Gemini key (pytest).
+    """
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    # 1. Verify UI has the Free Brand Drift Score entry card, big score readout, top 5 deviations, and 'Fix it' button
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    html_text = html_resp.text
+    assert 'id="section-drift-score"' in html_text
+    assert 'id="driftScoreForm"' in html_text
+    assert 'id="driftUrlInput"' in html_text
+    assert 'id="driftBigScoreValue"' in html_text
+    assert 'id="driftDeviationsList"' in html_text
+    assert 'id="driftFixItOnboardBtn"' in html_text
+    assert "Fix it" in html_text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    assert "/api/drift/score" in js_resp.text
+    assert "triggerFixItIntoOnboarding" in js_resp.text
+
+    # 2. On the stored Qontext preset (without GEMINI_API_KEY), score an external URL (https://stripe.com)
+    drift_resp = client.post(
+        "/api/drift/score",
+        json={"url": "https://stripe.com", "fetch_live": False},
+    )
+    assert drift_resp.status_code == 200
+    data = drift_resp.json()
+
+    assert data["company_name"] == "Qontext"
+    assert data["stored_brand"]["id"] == "qontext-ai"
+    assert data["stored_brand"]["company_name"] == "Qontext"
+    assert data["source"] == "heuristic"
+    assert data["source_badge"] == "heuristic"
+    assert isinstance(data["score"], int)
+    assert isinstance(data["drift_score"], int)
+    assert data["score"] == data["drift_score"]
+    assert 1 <= data["drift_score"] <= 100
+    assert data["alignment_score"] == 100 - data["drift_score"]
+    assert data["deviation_count"] == 5
+    assert len(data["deviations"]) == 5
+    assert len(data["top_deviations"]) == 5
+
+    for idx, dev in enumerate(data["deviations"], start=1):
+        assert dev["rank"] == idx
+        assert dev["category"]
+        assert dev["title"]
+        assert dev["observed"]
+        assert dev["expected"]
+        assert dev["message"]
+        assert dev["fix"]
+
+    # 3. Also verify scoring https://qontext.ai itself against the Qontext preset produces a valid score & 5 deviations
+    qontext_self_resp = client.post(
+        "/api/drift/score",
+        json={"url": "qontext.ai", "fetch_live": False},
+    )
+    assert qontext_self_resp.status_code == 200
+    qontext_self = qontext_self_resp.json()
+    assert qontext_self["url"] == "https://qontext.ai"
+    assert qontext_self["company_name"] == "Qontext"
+    assert qontext_self["source"] == "heuristic"
+    assert isinstance(qontext_self["drift_score"], int)
+    assert 0 <= qontext_self["drift_score"] <= 100
+    assert len(qontext_self["deviations"]) == 5
+    # Drifted external domain (stripe.com) drifts further from Qontext than qontext.ai itself
+    assert data["drift_score"] > qontext_self["drift_score"]
+
+    # 4. Verify 'Fix it' onboarding payload works directly with POST /api/onboard/url
+    fix_it = data["fix_it_onboarding"]
+    assert fix_it["endpoint"] == "/api/onboard/url"
+    fix_payload = dict(fix_it["payload"])
+    fix_payload["fetch_live"] = False
+    onboard_resp = client.post(fix_it["endpoint"], json=fix_payload)
+    assert onboard_resp.status_code == 200
+    onboard_data = onboard_resp.json()
+    assert onboard_data["merge_counts"]["staged_proposed"] >= 1
+    assert onboard_data["merge_counts"]["kept_accepted"] >= 1
+
+
+def test_qontext_16_brand_drift_ssrf_safety_live_fetch_and_mocked_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-16:
+    - SSRF-safe fetch rejects loopback/private/link-local/non-http URLs and unsafe redirects with HTTP 422.
+    - Works with live HTML signal extraction and mocked Gemini enrichment when GEMINI_API_KEY is set.
+    """
+    # 1. SSRF-blocked URLs return 422 before any network request
+    for blocked_url in (
+        "http://127.0.0.1:8000/admin",
+        "http://localhost/secret",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://192.168.1.1/",
+        "http://10.0.0.1/",
+        "file:///etc/passwd",
+    ):
+        r = client.post("/api/drift/score", json={"url": blocked_url, "fetch_live": True})
+        assert r.status_code == 422, f"Expected 422 for SSRF target {blocked_url}, got {r.status_code}"
+
+    # 2. Live HTML fetch with mocked public DNS and mocked Gemini
+    monkeypatch.setenv("GEMINI_API_KEY", "test-drift-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+    sample_html = """
+    <html>
+      <head>
+        <title>Acme Cloud — Supercharge Your Workflow!</title>
+        <meta name="description" content="We sort of built a revolutionary magic cloud platform!" />
+        <style>
+          body { background: #123456; color: #FF00AA; font-family: 'Comic Sans MS', cursive; }
+        </style>
+      </head>
+      <body>
+        <h1>UNLEASH REVOLUTIONARY CLOUD MAGIC!</h1>
+      </body>
+    </html>
+    """
+
+    class DummyLiveSiteResp:
+        status_code = 200
+        text = sample_html
+        headers: dict[str, str] = {}
+
+    monkeypatch.setattr(
+        main_module.socket,
+        "getaddrinfo",
+        lambda host, port, proto=0: [
+            (main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        ],
+    )
+    monkeypatch.setattr(main_module.httpx.Client, "get", lambda self, url, **kw: DummyLiveSiteResp())
+
+    mock_gemini_drift = {
+        "drift_score": 84,
+        "summary": "Acme Cloud drifts 84/100 from Qontext across neon palette, Comic Sans typography, and hype copy.",
+        "deviations": [
+            {
+                "rank": i,
+                "type": "measured" if i <= 3 else "judgement",
+                "category": f"Deviation Category {i}",
+                "title": f"Deviation Title {i}",
+                "severity": "high",
+                "observed": f"Observed signal {i}",
+                "expected": f"Expected Qontext token {i}",
+                "message": f"Detailed drift explanation {i}",
+                "fix": f"Concrete onboarding fix {i}",
+            }
+            for i in range(1, 6)
+        ],
+    }
+
+    class DummyGeminiDriftResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(mock_gemini_drift)}]}}
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            assert kwargs["headers"]["x-goog-api-key"] == "test-drift-gemini-key"
+            return DummyGeminiDriftResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_post)
+
+    resp = client.post("/api/drift", json={"url": "acme-cloud.example.com", "fetch_live": True})
+    assert resp.status_code == 200
+    g_data = resp.json()
+    assert g_data["source"] == "gemini"
+    assert g_data["drift_score"] == 84
+    assert g_data["alignment_score"] == 16
+    assert len(g_data["deviations"]) == 5
+    assert g_data["signals"]["fetched"] is True
+    assert "#123456" in g_data["signals"]["detected_hex_colors"]

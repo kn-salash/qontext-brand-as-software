@@ -3,6 +3,7 @@
   let exportPayload = null;
   let latestCheckResult = null;
   let latestDemoResult = null;
+  let latestDriftResult = null;
   let totalIssuesFixedCount = 0;
   let activeExportTab = "markdown";
   let showProposedOnly = false;
@@ -560,6 +561,10 @@
     currentBrand = brand;
     syncPresetSelectWithBrand(brand);
     document.getElementById("brandCompanyName").textContent = brand.company_name || "Brand";
+    const driftBrandEl = document.getElementById("driftStoredBrandName");
+    if (driftBrandEl) {
+      driftBrandEl.textContent = brand.company_name || "Qontext";
+    }
     document.getElementById("brandTagline").textContent = brand.tagline || "";
     document.getElementById("brandSummary").textContent = brand.summary || "";
 
@@ -1546,6 +1551,245 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = origText;
+      }
+    });
+
+    // QONTEXT-16: Free Brand Drift Score from Any Website URL + 'Fix it' into Onboarding
+    const driftScoreForm = document.getElementById("driftScoreForm");
+    const driftUrlInput = document.getElementById("driftUrlInput");
+    const driftErrorBanner = document.getElementById("driftErrorBanner");
+    const driftFixItOnboardBtn = document.getElementById("driftFixItOnboardBtn");
+
+    function setDriftInlineError(msg) {
+      if (!driftErrorBanner) return;
+      if (msg) {
+        driftErrorBanner.textContent = msg;
+        driftErrorBanner.classList.remove("hidden");
+      } else {
+        driftErrorBanner.textContent = "";
+        driftErrorBanner.classList.add("hidden");
+      }
+    }
+
+    function renderDriftDeviationCardHtml(dev, index) {
+      const rankNum = dev.rank || index + 1;
+      const isMeasured = dev.type === "measured";
+      const typeLabel = isMeasured ? "MEASURED DRIFT" : "JUDGEMENT DRIFT";
+      const fixNotes = `${dev.category || "Drift"}: ${dev.fix || dev.message || ""}`;
+      return `
+        <div class="proof-mark-violation space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="status-badge" style="background: var(--ink); color: var(--yellow);">#0${escapeHtml(rankNum)}</span>
+              <span class="proof-mark-pill-violation">${typeLabel}</span>
+              <span class="font-mono-code text-xs font-bold">${escapeHtml(dev.category || "Brand Deviation")}</span>
+            </div>
+            <button
+              type="button"
+              data-drift-fix-it="${escapeHtml(fixNotes)}"
+              class="btn-yellow text-xs font-mono-code"
+              title="Fix this deviation by onboarding the URL into Brand Home"
+            >✦ Fix it → Onboard</button>
+          </div>
+          <h4 class="type-section text-sm">${escapeHtml(dev.title || dev.message)}</h4>
+          <p class="text-xs">${escapeHtml(dev.message)}</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono-code">
+            <div class="p-2" style="background: var(--booth); border: var(--border-hair);">
+              <span class="proof-meta-kicker proof-meta-kicker--magenta block">Observed on URL</span>
+              <mark class="proof-highlighter">${escapeHtml(dev.observed || dev.excerpt || "Off-brand signal")}</mark>
+            </div>
+            <div class="p-2" style="background: var(--booth); border: var(--border-hair);">
+              <span class="proof-meta-kicker proof-meta-kicker--pass block">Stored Brand Rule</span>
+              <span>${escapeHtml(dev.expected || "Stored brand token")}</span>
+            </div>
+          </div>
+          <div class="code-proof-block text-xs">
+            <span style="color: var(--yellow); font-weight: 700; text-transform: uppercase;">Fix → </span>${escapeHtml(dev.fix)}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDriftScoreResult(data) {
+      latestDriftResult = data;
+      const container = document.getElementById("driftResultsContainer");
+      if (!container || !data) return;
+      container.classList.remove("hidden");
+
+      const scoreValEl = document.getElementById("driftBigScoreValue");
+      if (scoreValEl) {
+        scoreValEl.textContent = String(data.drift_score ?? data.score ?? 0);
+      }
+
+      const sourceBadge = document.getElementById("driftSourceBadge");
+      if (sourceBadge) {
+        const src = String(data.source_badge || data.source || "heuristic").toUpperCase();
+        sourceBadge.textContent = `SOURCE: ${src}`;
+      }
+
+      const levelBadge = document.getElementById("driftLevelBadge");
+      if (levelBadge) {
+        levelBadge.textContent = data.drift_label || "BRAND DRIFT";
+        levelBadge.className =
+          (data.drift_score ?? 50) < 35 ? "proof-mark-pill-pass" : "proof-mark-pill-violation";
+      }
+
+      const alignBadge = document.getElementById("driftAlignmentBadge");
+      if (alignBadge) {
+        alignBadge.textContent = `${data.alignment_score ?? 100 - (data.drift_score ?? 0)}% ALIGNED`;
+      }
+
+      const summaryEl = document.getElementById("driftSummaryText");
+      if (summaryEl) {
+        summaryEl.textContent = data.summary || "";
+      }
+
+      const targetBadge = document.getElementById("driftTargetUrlBadge");
+      if (targetBadge) {
+        targetBadge.textContent = data.url || "";
+      }
+
+      const devList = document.getElementById("driftDeviationsList");
+      const deviations = data.deviations || data.top_deviations || [];
+      if (devList) {
+        devList.innerHTML = deviations.map((d, idx) => renderDriftDeviationCardHtml(d, idx)).join("");
+      }
+    }
+
+    async function runBrandDriftScore(rawUrl) {
+      setDriftInlineError(null);
+      const btn = document.getElementById("driftSubmitBtn");
+      const origHtml = btn ? btn.innerHTML : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<span>⏳ Auditing Brand Drift...</span>`;
+      }
+      try {
+        const res = await fetch("/api/drift/score", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: rawUrl,
+            fetch_live: true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const errMsg =
+            typeof data.detail === "string"
+              ? data.detail
+              : "Invalid or restricted URL for brand drift score";
+          setDriftInlineError(errMsg);
+          showToast(errMsg);
+          return null;
+        }
+        renderDriftScoreResult(data);
+        showToast(
+          `Brand Drift Score: ${data.drift_score}/100 (${(data.deviations || []).length} top deviations vs ${data.company_name})`
+        );
+        return data;
+      } catch (err) {
+        const msg = "Network error computing brand drift score";
+        setDriftInlineError(msg);
+        showToast(msg);
+        return null;
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      }
+    }
+
+    async function triggerFixItIntoOnboarding(customNotes = null) {
+      const targetUrl =
+        (latestDriftResult && latestDriftResult.url) ||
+        (driftUrlInput && driftUrlInput.value) ||
+        "https://stripe.com";
+      const defaultNotes =
+        (latestDriftResult &&
+          latestDriftResult.fix_it_onboarding &&
+          latestDriftResult.fix_it_onboarding.payload &&
+          latestDriftResult.fix_it_onboarding.payload.notes) ||
+        `Fix brand drift deviations for ${targetUrl}`;
+      const notesToUse = customNotes || defaultNotes;
+
+      if (onboardUrlInput) {
+        onboardUrlInput.value = targetUrl;
+      }
+      const onboardNotesInput = document.getElementById("onboardNotesInput");
+      if (onboardNotesInput) {
+        onboardNotesInput.value = notesToUse;
+      }
+
+      setOnboardInlineError(null);
+      const onboardBtn = document.getElementById("onboardSubmitBtn");
+      const origText = onboardBtn ? onboardBtn.innerHTML : "";
+      if (onboardBtn) {
+        onboardBtn.disabled = true;
+        onboardBtn.innerHTML = `<span>Fixing Drift via Onboarding...</span>`;
+      }
+      try {
+        const data = await runLiveOnboardingStream({
+          url: targetUrl,
+          notes: notesToUse,
+          fetch_live: true,
+        });
+        const mc = data.merge_counts || {};
+        if (latestDriftResult && Array.isArray(latestDriftResult.deviations)) {
+          updateIssuesFixedCounter(latestDriftResult.deviations.length, true);
+        }
+        const banner = document.getElementById("proposalReviewBanner");
+        if (banner && banner.scrollIntoView) {
+          banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        showToast(
+          `Fix it → Onboarded ${targetUrl}: staged ${mc.staged_proposed ?? 0} proposed fixes for review`
+        );
+      } catch (err) {
+        const errMsg = err && err.isUserError ? err.message : "Failed to run Fix it onboarding";
+        setOnboardInlineError(errMsg);
+        showToast(errMsg);
+      } finally {
+        if (onboardBtn) {
+          onboardBtn.disabled = false;
+          onboardBtn.innerHTML = origText;
+        }
+      }
+    }
+
+    if (driftUrlInput) {
+      driftUrlInput.addEventListener("input", () => setDriftInlineError(null));
+    }
+
+    if (driftScoreForm && driftUrlInput) {
+      driftScoreForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        await runBrandDriftScore(driftUrlInput.value);
+      });
+    }
+
+    document.querySelectorAll("[data-drift-sample]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sampleUrl = btn.getAttribute("data-drift-sample");
+        if (driftUrlInput && sampleUrl) {
+          driftUrlInput.value = sampleUrl;
+          await runBrandDriftScore(sampleUrl);
+        }
+      });
+    });
+
+    if (driftFixItOnboardBtn) {
+      driftFixItOnboardBtn.addEventListener("click", async () => {
+        await triggerFixItIntoOnboarding();
+      });
+    }
+
+    document.body.addEventListener("click", async (e) => {
+      const fixDevBtn = e.target.closest("[data-drift-fix-it]");
+      if (fixDevBtn) {
+        const fixNote = fixDevBtn.getAttribute("data-drift-fix-it");
+        await triggerFixItIntoOnboarding(fixNote);
       }
     });
 

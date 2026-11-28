@@ -403,6 +403,13 @@ class DemoRunRequest(BaseModel):
     )
 
 
+class DriftScoreRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=MAX_URL_LENGTH, description="Website URL to scan for brand drift")
+    fetch_live: bool = Field(default=True, description="Whether to fetch live website HTML via SSRF-safe fetcher")
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_LENGTH, description="Optional context or focus notes")
+    preset_id: str | None = Field(default=None, max_length=128, description="Optional preset ID to compare against instead of active stored brand")
+
+
 def _load_seed_presets() -> list[dict[str, Any]]:
     if not SEED_FILE.exists():
         return []
@@ -3860,6 +3867,631 @@ def run_brand_in_action_demo(
             "judgement_fixed": len(off_brand_check["judgement_violations"]),
         },
     }
+
+
+def _color_distance_pct(hex_a: str, hex_b: str) -> float:
+    """Return normalized RGB Euclidean distance percentage (0..100) between two hex colours."""
+    try:
+        r1, g1, b1 = _hex_to_rgb(hex_a)
+        r2, g2, b2 = _hex_to_rgb(hex_b)
+        dist = math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2)
+        return round(min(100.0, (dist / 441.67295593) * 100.0), 1)
+    except Exception:
+        return 50.0
+
+
+def call_gemini_for_brand_drift(
+    state: dict[str, Any],
+    normalized_url: str,
+    signals: dict[str, Any],
+    heuristic_deviations: list[dict[str, Any]],
+    notes: str | None = None,
+) -> dict[str, Any] | None:
+    """Call Gemini REST API to evaluate how far a website URL drifts from the stored brand and refine the top 5 deviations."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    if not _try_consume_daily_gemini_quota():
+        return None
+
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Qontext")
+
+    prompt = (
+        f"You are Qontext's Brand Drift Auditor. Compare the inspected website URL ({normalized_url}) against the stored brand system for {company_name}.\n"
+        "Quantify how far the target site drifts from the stored brand (one big drift_score from 0 to 100, where higher means more drift, plus alignment_score = 100 - drift_score) and return the exact top 5 deviations with concrete fixes.\n\n"
+        f"Stored Brand ({company_name}):\n"
+        f"- Canonical URL: {state.get('url', '')}\n"
+        f"- Tagline: {state.get('tagline', '')}\n"
+        f"- Summary: {state.get('summary', '')}\n"
+        f"- Approved Colours: {json.dumps(active['colors'])}\n"
+        f"- Approved Typography: {json.dumps(active['typography'])}\n"
+        f"- Approved Voice Pillars: {json.dumps(active['voice'])}\n"
+        f"- Approved Do/Don't Rules: {json.dumps(active['rules'])}\n\n"
+        f"Inspected Target URL: {normalized_url}\n"
+        f"Observed HTML Signals: {json.dumps(signals)}\n"
+        f"Baseline Heuristic Deviations: {json.dumps(heuristic_deviations)}\n"
+        f"Optional User Notes: {notes or 'None'}\n\n"
+        "Return ONLY valid JSON matching this structure:\n"
+        "{\n"
+        '  "drift_score": 68,\n'
+        '  "summary": "One-sentence executive diagnosis of how far the URL drifts from the stored brand.",\n'
+        '  "deviations": [\n'
+        "    {\n"
+        '      "rank": 1,\n'
+        '      "type": "measured",\n'
+        '      "category": "Colour Palette Drift",\n'
+        '      "title": "Short punchy deviation title",\n'
+        '      "severity": "high",\n'
+        '      "observed": "What was found on the inspected URL",\n'
+        '      "expected": "What the stored brand requires",\n'
+        '      "message": "Why this drifts from the stored brand",\n'
+        '      "fix": "Concrete action to fix this deviation or onboard into Brand Home"\n'
+        "    }\n"
+        "  ]\n"
+        "}\n"
+        "Always return exactly 5 items in `deviations`."
+    )
+
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    http_status: int | None = None
+    try:
+        with httpx.Client(timeout=14.0) as client:
+            resp = client.post(
+                endpoint,
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Content-Type": "application/json",
+                },
+                json=body,
+            )
+            http_status = getattr(resp, "status_code", None)
+            if http_status is not None and http_status >= 400:
+                resp.raise_for_status()
+                raise httpx.HTTPStatusError(
+                    f"HTTP {http_status}",
+                    request=getattr(resp, "request", None),
+                    response=resp,
+                )
+            resp.raise_for_status()
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                return None
+            parts = candidates[0].get("content", {}).get("parts", [])
+            if not parts or "text" not in parts[0]:
+                return None
+            return _extract_json_block(parts[0]["text"])
+    except Exception as exc:
+        _log_gemini_failure("brand_drift", model, exc, http_status=http_status)
+        return None
+
+
+def evaluate_website_brand_drift(
+    state: dict[str, Any],
+    normalized_url: str,
+    signals: dict[str, Any],
+    notes: str | None = None,
+) -> dict[str, Any]:
+    """
+    Evaluate how far an inspected website URL drifts from the stored brand state.
+    Produces one big score (0..100) and the top 5 deviations with concrete fixes and an onboarding CTA,
+    working deterministically without a Gemini key (and enriched by Gemini when GEMINI_API_KEY is set).
+    """
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Qontext")
+    stored_url = str(state.get("url") or "https://qontext.ai")
+
+    parsed_target = urlparse(normalized_url)
+    target_host = (parsed_target.hostname or "example.com").lower().replace("www.", "")
+    parsed_stored = urlparse(stored_url if "://" in stored_url else f"https://{stored_url}")
+    stored_host = (parsed_stored.hostname or "qontext.ai").lower().replace("www.", "")
+    same_domain = target_host == stored_host
+
+    # Synthesize a domain profile from observed signals + deterministic heuristic extraction
+    site_profile = build_heuristic_proposal(normalized_url, signals, notes=notes)
+
+    observed_hexes: list[str] = []
+    for h in (signals.get("detected_hex_colors") or []):
+        h_up = str(h).strip().upper()
+        if re.match(r"^#[0-9A-F]{6}$", h_up) and h_up not in observed_hexes:
+            observed_hexes.append(h_up)
+    for c in (site_profile.get("colors") or []):
+        h_up = str(c.get("hex", "")).strip().upper()
+        if re.match(r"^#[0-9A-F]{6}$", h_up) and h_up not in observed_hexes:
+            observed_hexes.append(h_up)
+
+    observed_fonts: list[str] = []
+    for f in (signals.get("detected_fonts") or []):
+        f_clean = str(f).strip()
+        if f_clean and f_clean not in observed_fonts:
+            observed_fonts.append(f_clean)
+    for t in (site_profile.get("typography") or []):
+        f_clean = str(t.get("family", "")).strip()
+        if f_clean and f_clean not in observed_fonts:
+            observed_fonts.append(f_clean)
+
+    observed_headings = list(signals.get("sample_headings") or [])
+    observed_title = str(signals.get("title") or site_profile.get("company_name") or target_host).strip()
+    observed_desc = str(signals.get("description") or site_profile.get("tagline") or "").strip()
+
+    # Stored brand tokens (include both active/accepted and full state tokens for awareness)
+    approved_colors = active.get("colors", []) or state.get("colors", [])
+    approved_hex_map = {str(c.get("hex", "")).upper(): c for c in approved_colors if c.get("hex")}
+    all_state_colors = state.get("colors", [])
+    proposed_colors = [c for c in all_state_colors if c.get("status") == "proposed"]
+
+    approved_typo = active.get("typography", []) or state.get("typography", [])
+    approved_font_map = {str(t.get("family", "")).strip().lower(): t for t in approved_typo if t.get("family")}
+    primary_display = approved_typo[0] if approved_typo else {"family": "Instrument Serif", "role": "Display & Headlines", "scale": "3.25rem / 1.06 line-height"}
+    primary_body = approved_typo[1] if len(approved_typo) > 1 else primary_display
+    mono_typo = next(
+        (t for t in state.get("typography", []) if "mono" in str(t.get("family", "")).lower() or "spec" in str(t.get("role", "")).lower()),
+        {"family": "JetBrains Mono", "role": "Agent Specs & Tokens"},
+    )
+
+    approved_voice = active.get("voice", []) or state.get("voice", [])
+    approved_rules = active.get("rules", []) or state.get("rules", [])
+    proposed_items_total = sum(
+        len([i for i in state.get(sec, []) if i.get("status") == "proposed"])
+        for sec in VALID_SECTIONS
+    )
+
+    candidate_deviations: list[dict[str, Any]] = []
+
+    # 1. Colour Palette & Surface Polarity Drift
+    unmatched_hexes = [h for h in observed_hexes if h not in approved_hex_map]
+    primary_ink = approved_colors[0] if approved_colors else {"name": "Obsidian Ink", "hex": "#0B0C0E", "role": "Primary Background / Display Text"}
+    primary_canvas = approved_colors[1] if len(approved_colors) > 1 else {"name": "Warm Alabaster", "hex": "#F7F5F0", "role": "Canvas Surface"}
+    accent_color = next(
+        (c for c in all_state_colors if "accent" in str(c.get("role", "")).lower() or "signal" in str(c.get("name", "")).lower()),
+        approved_colors[-1] if approved_colors else {"name": "Signal Vermilion", "hex": "#FF4F1F", "role": "Brand Accent"},
+    )
+
+    if unmatched_hexes:
+        worst_hex = unmatched_hexes[0]
+        nearest = _nearest_brand_color(worst_hex, approved_colors)
+        nearest_hex = str(nearest.get("hex", "#0B0C0E")).upper()
+        nearest_name = str(nearest.get("name", "Obsidian Ink"))
+        dist_pct = _color_distance_pct(worst_hex, nearest_hex)
+        extra_hex_str = f" (+{len(unmatched_hexes) - 1} other off-palette swatch{'es' if len(unmatched_hexes) > 2 else ''}: {', '.join(unmatched_hexes[1:3])})" if len(unmatched_hexes) > 1 else ""
+        expected_palette_summary = ", ".join(
+            f"{c.get('name')} {c.get('hex')}" for c in approved_colors[:3]
+        )
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Colour Palette Drift",
+                "title": f"Off-palette colour token `{worst_hex}` ({dist_pct}% chromatic drift)",
+                "severity": "high",
+                "impact_points": min(24, 14 + len(unmatched_hexes) * 3),
+                "observed": f"{target_host} uses `{worst_hex}`{extra_hex_str}",
+                "expected": f"{company_name} palette ({expected_palette_summary})",
+                "excerpt": worst_hex,
+                "message": (
+                    f"Detected `{worst_hex}` on `{target_host}`, drifting {dist_pct}% from {company_name}'s nearest approved token "
+                    f"`{nearest_hex}` ({nearest_name})."
+                ),
+                "fix": (
+                    f"Map `{worst_hex}` to `{nearest_hex}` ({nearest_name}) or click 'Fix it → Onboard URL' to stage "
+                    f"`{target_host}` swatches as proposed colour tokens."
+                ),
+            }
+        )
+    else:
+        # Same palette or unverified proposed accent tokens
+        unaccepted_color_names = [f"{c.get('name')} ({c.get('hex')})" for c in proposed_colors]
+        obs_c_label = ", ".join(unaccepted_color_names) if unaccepted_color_names else f"Unverified live CSS binding on {target_host}"
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Colour Token Verification",
+                "title": f"Unaccepted accent & verification swatches ({accent_color.get('hex', '#FF4F1F')})",
+                "severity": "medium",
+                "impact_points": 9,
+                "observed": obs_c_label,
+                "expected": f"All {len(all_state_colors)} {company_name} colour tokens accepted and bound to `:root` CSS variables",
+                "excerpt": str(accent_color.get("hex", "#FF4F1F")),
+                "message": (
+                    f"{company_name} stores {len(proposed_colors)} proposed colour token(s) ({obs_c_label}) that are not yet locked into active agent exports."
+                ),
+                "fix": (
+                    f"Click 'Fix it → Onboard URL' to inspect `{target_host}` live DOM swatches and accept `{accent_color.get('hex', '#FF4F1F')}` into `/brand.json`."
+                ),
+            }
+        )
+
+    # 2. Secondary Surface & Contrast Polarity Drift
+    if len(unmatched_hexes) >= 2:
+        second_hex = unmatched_hexes[1]
+        canvas_hex = str(primary_canvas.get("hex", "#F7F5F0")).upper()
+        canvas_name = str(primary_canvas.get("name", "Warm Alabaster"))
+        dist_pct_2 = _color_distance_pct(second_hex, canvas_hex)
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Surface & Contrast Polarity",
+                "title": f"Surface background `{second_hex}` diverges from {canvas_name} (`{canvas_hex}`)",
+                "severity": "high",
+                "impact_points": 16,
+                "observed": f"Surface/accent token `{second_hex}` on `{target_host}`",
+                "expected": f"{canvas_name} (`{canvas_hex}`) + {primary_ink.get('name')} (`{primary_ink.get('hex')}`) with >= 14:1 contrast",
+                "excerpt": second_hex,
+                "message": (
+                    f"`{target_host}` anchors surfaces in `{second_hex}` ({dist_pct_2}% drift from {company_name}'s `{canvas_hex}` editorial canvas)."
+                ),
+                "fix": (
+                    f"Replace `{second_hex}` containers with `var(--brand-warm-alabaster)` (`{canvas_hex}`) or stage `{target_host}` via URL onboarding."
+                ),
+            }
+        )
+
+    # 3. Typography Hierarchy & Display Font Drift
+    exp_display_family = str(primary_display.get("family", "Instrument Serif"))
+    exp_body_family = str(primary_body.get("family", "Inter"))
+    unmatched_fonts = [
+        f for f in observed_fonts
+        if f.lower() not in approved_font_map
+        and f.lower() not in {"sans-serif", "serif", "monospace", "system-ui", "-apple-system"}
+    ]
+    if unmatched_fonts or exp_display_family.lower() not in {f.lower() for f in observed_fonts}:
+        obs_font = unmatched_fonts[0] if unmatched_fonts else (observed_fonts[0] if observed_fonts else "System Sans-Serif")
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Typography Hierarchy Drift",
+                "title": f"Display font `{obs_font}` vs. stored `{exp_display_family}` specimen",
+                "severity": "high",
+                "impact_points": 18,
+                "observed": f"Headings set in `{obs_font}` (detected stack: {', '.join(observed_fonts[:3]) or 'default system stack'})",
+                "expected": f"Display: `{exp_display_family}` ({primary_display.get('scale', '3.25rem / 1.06')}) • Body: `{exp_body_family}`",
+                "excerpt": obs_font,
+                "message": (
+                    f"`{target_host}` renders display typography in `{obs_font}` instead of {company_name}'s stored `{exp_display_family}` hierarchy."
+                ),
+                "fix": (
+                    f"Bind `--font-display-headlines: '{exp_display_family}'` in sentence case, or click 'Fix it' to onboard `{obs_font}` as a proposed typography role."
+                ),
+            }
+        )
+    else:
+        mono_family = str(mono_typo.get("family", "JetBrains Mono"))
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Typography Token Binding",
+                "title": f"Monospace spec role (`{mono_family}`) awaits explicit DOM token verification",
+                "severity": "medium",
+                "impact_points": 8,
+                "observed": f"`{mono_family}` role is marked `{mono_typo.get('status', 'proposed')}` for `{target_host}`",
+                "expected": f"Accepted `{exp_display_family}` + `{exp_body_family}` + `{mono_family}` triad with tabular-nums",
+                "excerpt": mono_family,
+                "message": (
+                    f"Technical token annotations require `{mono_family}` (`0.8125rem / 1.45 line-height`) to be locked into active MCP tokens."
+                ),
+                "fix": (
+                    f"Onboard `{normalized_url}` into Brand Home and accept `{mono_family}` so coding agents enforce tabular monospace specs."
+                ),
+            }
+        )
+
+    # 4. Tone of Voice, Positioning & Lexical Cadence Drift
+    stored_tagline = str(state.get("tagline") or "").strip()
+    voice_pillar_1 = approved_voice[0].get("pillar", "Architectural Clarity") if approved_voice else "Architectural Clarity"
+    voice_example_1 = approved_voice[0].get("example", "Codify typographic hierarchy and token rules.") if approved_voice else ""
+    sample_copy = " ".join(filter(None, [observed_title, observed_desc] + observed_headings[:3])).strip()
+    copy_check = evaluate_brand_compliance(
+        state=state,
+        content=sample_copy or f"{observed_title}. {observed_desc or 'Modern software platform.'}",
+        format_hint="copy",
+        context=f"Website copy from {normalized_url}",
+    )
+
+    if copy_check["violations"]:
+        top_v = copy_check["violations"][0]
+        candidate_deviations.append(
+            {
+                "type": top_v.get("type", "judgement"),
+                "check_type": top_v.get("type", "judgement"),
+                "category": f"Voice & Copy Drift ({top_v.get('category', voice_pillar_1)})",
+                "title": f"Page copy violates {company_name} voice guardrail: `{top_v.get('excerpt', '')[:48]}`",
+                "severity": "high" if top_v.get("type") == "measured" else "medium",
+                "impact_points": 16,
+                "observed": f"`{top_v.get('excerpt', sample_copy[:80])}` on `{target_host}`",
+                "expected": f"Voice Pillar '{voice_pillar_1}': \"{voice_example_1}\"",
+                "excerpt": str(top_v.get("excerpt") or sample_copy[:70]),
+                "message": str(top_v.get("message") or f"Copy on `{target_host}` drifts from {company_name}'s '{voice_pillar_1}' voice pillar."),
+                "fix": str(top_v.get("fix") or f"Rewrite hero copy to match {company_name}'s declarative under-22-word cadence or onboard `{target_host}` voice rules."),
+            }
+        )
+    elif not same_domain or (observed_desc and stored_tagline and observed_desc.lower() != stored_tagline.lower()):
+        obs_positioning = observed_desc or (observed_headings[0] if observed_headings else f"{observed_title} positioning copy")
+        candidate_deviations.append(
+            {
+                "type": "judgement",
+                "check_type": "judgement",
+                "category": f"Voice & Positioning Drift ({voice_pillar_1})",
+                "title": f"Hero positioning on `{target_host}` diverges from {company_name} voice pillars",
+                "severity": "medium",
+                "impact_points": 14,
+                "observed": f"\"{obs_positioning[:110]}\"",
+                "expected": f"\"{stored_tagline[:110]}\" ({voice_pillar_1})",
+                "excerpt": obs_positioning[:80],
+                "message": (
+                    f"Narrative posture on `{target_host}` targets `{site_profile.get('company_name', target_host)}` domain vocabulary rather than "
+                    f"{company_name}'s '{voice_pillar_1}' benchmark."
+                ),
+                "fix": (
+                    f"Click 'Fix it → Onboard URL' to synthesize `{target_host}` tone-of-voice pillars into Brand Home or rewrite copy via `POST /check`."
+                ),
+            }
+        )
+    else:
+        proposed_voice = [v for v in state.get("voice", []) if v.get("status") == "proposed"]
+        p_voice_name = proposed_voice[0].get("pillar", "Calm Authority") if proposed_voice else "Calm Authority"
+        candidate_deviations.append(
+            {
+                "type": "judgement",
+                "check_type": "judgement",
+                "category": "Voice Guardrail Staging",
+                "title": f"Voice pillar '{p_voice_name}' is staged as proposed (not yet active in MCP)",
+                "severity": "low",
+                "impact_points": 7,
+                "observed": f"'{p_voice_name}' has status `proposed` in Brand Home",
+                "expected": "All 3 voice pillars accepted and exported to `/api/brand/skill.md`",
+                "excerpt": p_voice_name,
+                "message": (
+                    f"Copywriting agents querying `/mcp` only enforce accepted voice pillars; '{p_voice_name}' is currently unaccepted."
+                ),
+                "fix": (
+                    f"Click 'Fix it → Onboard URL' to verify `{target_host}` copy signals and accept '{p_voice_name}' into active agent guidance."
+                ),
+            }
+        )
+
+    # 5. Guardrails & Structural Grid / Do-Don't Rules Drift
+    rule_1 = approved_rules[0] if approved_rules else {"category": "Typography", "do": "Sentence-case headlines", "dont": "Never set headlines in ALL CAPS"}
+    rule_2 = approved_rules[1] if len(approved_rules) > 1 else rule_1
+    site_rules = site_profile.get("rules") or []
+    site_rule_summary = site_rules[0].get("do", "Custom domain layout rules") if site_rules else "Unverified DOM rules"
+
+    if not same_domain:
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Do / Don't Guardrail Drift",
+                "title": f"Structural surface & accent budget mismatch on `{target_host}`",
+                "severity": "medium",
+                "impact_points": 13,
+                "observed": f"`{target_host}` follows: \"{site_rule_summary[:95]}\"",
+                "expected": f"{company_name} Guardrail [{rule_2.get('category', 'Surfaces')}]: \"{rule_2.get('do', '')[:95]}\"",
+                "excerpt": f"{target_host} layout rules",
+                "message": (
+                    f"Component borders, accent budget (<8% viewport), and guardrail constraints on `{target_host}` differ from {company_name}'s stored rules."
+                ),
+                "fix": (
+                    f"Enforce `{company_name}` do/don't guardrails (`{rule_2.get('dont', '')}`) or click 'Fix it' to stage `{target_host}` guardrails for review."
+                ),
+            }
+        )
+    else:
+        proposed_rules = [r for r in state.get("rules", []) if r.get("status") == "proposed"]
+        p_rule_cats = ", ".join(r.get("category", "Rule") for r in proposed_rules) or "Voice & Layout"
+        candidate_deviations.append(
+            {
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Do / Don't Guardrail Staging",
+                "title": f"{len(proposed_rules) or 2} guardrail rule(s) ({p_rule_cats}) pending acceptance",
+                "severity": "low",
+                "impact_points": 6,
+                "observed": f"{len(proposed_rules)} proposed guardrail(s) in {company_name} Brand Home",
+                "expected": "Zero unreviewed proposed guardrails in production `skill.md`",
+                "excerpt": p_rule_cats,
+                "message": (
+                    f"Guardrail categories ({p_rule_cats}) are staged as `proposed` and require acceptance to block off-brand agent commits."
+                ),
+                "fix": (
+                    f"Click 'Fix it → Onboard URL' to reconcile `{target_host}` against your {proposed_items_total} proposed items and accept them."
+                ),
+            }
+        )
+
+    # 6. Logo Lockup & Agent MCP Context Binding Drift (ensures at least 5 rich deviations)
+    stored_logo = (active.get("logos") or state.get("logos") or [{}])[0]
+    stored_logo_name = stored_logo.get("name", f"{company_name} Primary Mark")
+    stored_logo_bg = stored_logo.get("background", "#F7F5F0")
+    candidate_deviations.append(
+        {
+            "type": "judgement",
+            "check_type": "judgement",
+            "category": "Logo Mark & MCP Context Binding",
+            "title": f"Mark clearspace & MCP `skill.md` binding on `{target_host}`",
+            "severity": "medium" if not same_domain else "low",
+            "impact_points": 11 if not same_domain else 6,
+            "observed": f"`{target_host}` monogram/lockup on `{observed_hexes[1] if len(observed_hexes) > 1 else '#FFFFFF'}` without `{company_name}` MCP header",
+            "expected": f"`{stored_logo_name}` on `{stored_logo_bg}` with `{stored_logo.get('clearspace', '16px clearspace')}`",
+            "excerpt": f"{target_host} brand mark",
+            "message": (
+                f"Mark attribution on `{target_host}` is not bound to {company_name}'s `{stored_logo_name}` SVG lockup and `/api/brand/skill.md` context."
+            ),
+            "fix": (
+                f"Click 'Fix it → Onboard URL' to extract `{target_host}` marks, colours, typography, and voice rules directly into onboarding."
+            ),
+        }
+    )
+
+    # Pick the top 5 deviations ordered by impact
+    candidate_deviations.sort(key=lambda d: int(d.get("impact_points", 10)), reverse=True)
+    top_5_deviations: list[dict[str, Any]] = []
+    for idx, dev in enumerate(candidate_deviations[:5], start=1):
+        item = dict(dev)
+        item["id"] = f"drift-dev-{idx}"
+        item["rank"] = idx
+        top_5_deviations.append(item)
+
+    raw_drift_points = sum(int(d.get("impact_points", 10)) for d in top_5_deviations)
+    if same_domain and not unmatched_hexes and not copy_check["violations"]:
+        drift_score = max(12, min(32, raw_drift_points))
+    else:
+        drift_score = max(25, min(96, raw_drift_points))
+
+    source = "heuristic"
+    gemini_drift = call_gemini_for_brand_drift(
+        state=state,
+        normalized_url=normalized_url,
+        signals=signals,
+        heuristic_deviations=top_5_deviations,
+        notes=notes,
+    )
+    if gemini_drift and isinstance(gemini_drift.get("deviations"), list) and len(gemini_drift["deviations"]) >= 1:
+        source = "gemini"
+        raw_g_score = gemini_drift.get("drift_score")
+        if isinstance(raw_g_score, (int, float)) and not isinstance(raw_g_score, bool):
+            drift_score = max(0, min(100, int(round(raw_g_score))))
+        g_devs: list[dict[str, Any]] = []
+        for idx, gd in enumerate(gemini_drift["deviations"][:5], start=1):
+            if not isinstance(gd, dict):
+                continue
+            fallback_d = top_5_deviations[idx - 1] if idx - 1 < len(top_5_deviations) else top_5_deviations[0]
+            g_devs.append(
+                {
+                    "id": f"drift-dev-{idx}",
+                    "rank": idx,
+                    "type": str(gd.get("type") or fallback_d["type"]),
+                    "check_type": str(gd.get("type") or fallback_d["type"]),
+                    "category": str(gd.get("category") or fallback_d["category"]),
+                    "title": str(gd.get("title") or fallback_d["title"]),
+                    "severity": str(gd.get("severity") or fallback_d["severity"]),
+                    "observed": str(gd.get("observed") or fallback_d["observed"]),
+                    "expected": str(gd.get("expected") or fallback_d["expected"]),
+                    "excerpt": str(gd.get("observed") or fallback_d["excerpt"])[:90],
+                    "message": str(gd.get("message") or fallback_d["message"]),
+                    "fix": str(gd.get("fix") or fallback_d["fix"]),
+                }
+            )
+        while len(g_devs) < 5 and len(top_5_deviations) >= len(g_devs) + 1:
+            fb = dict(top_5_deviations[len(g_devs)])
+            fb["id"] = f"drift-dev-{len(g_devs) + 1}"
+            fb["rank"] = len(g_devs) + 1
+            g_devs.append(fb)
+        if len(g_devs) == 5:
+            top_5_deviations = g_devs
+
+    alignment_score = max(0, min(100, 100 - drift_score))
+    if drift_score >= 65:
+        drift_level = "high"
+        drift_label = "HIGH BRAND DRIFT"
+    elif drift_score >= 35:
+        drift_level = "moderate"
+        drift_label = "MODERATE BRAND DRIFT"
+    else:
+        drift_level = "low"
+        drift_label = "LOW DRIFT // NEAR-ALIGNED"
+
+    summary_text = (
+        str(gemini_drift.get("summary")).strip()
+        if (gemini_drift and gemini_drift.get("summary"))
+        else (
+            f"{normalized_url} drifts {drift_score}/100 from the stored {company_name} brand "
+            f"({alignment_score}% aligned) across palette, typography, tone of voice, and guardrails."
+        )
+    )
+
+    return {
+        "url": normalized_url,
+        "target_host": target_host,
+        "stored_brand": {
+            "id": state.get("id", "qontext-ai"),
+            "company_name": company_name,
+            "url": stored_url,
+            "tagline": state.get("tagline", ""),
+        },
+        "company_name": company_name,
+        "source": source,
+        "source_badge": source,
+        "score": drift_score,
+        "drift_score": drift_score,
+        "alignment_score": alignment_score,
+        "drift_level": drift_level,
+        "drift_label": drift_label,
+        "summary": summary_text,
+        "deviation_count": len(top_5_deviations),
+        "deviations": top_5_deviations,
+        "top_deviations": top_5_deviations,
+        "signals": {
+            "fetched": bool(signals.get("fetched")),
+            "title": observed_title,
+            "description": observed_desc,
+            "detected_hex_colors": observed_hexes[:6],
+            "detected_fonts": observed_fonts[:4],
+            "sample_headings": observed_headings[:3],
+        },
+        "fix_it_onboarding": {
+            "label": "Fix it → Onboard & Stage Fixes",
+            "endpoint": "/api/onboard/url",
+            "stream_endpoint": "/api/onboard/url/stream",
+            "payload": {
+                "url": normalized_url,
+                "notes": f"Fix top {len(top_5_deviations)} brand drift deviations (drift score {drift_score}/100 vs {company_name})",
+                "fetch_live": True,
+            },
+        },
+    }
+
+
+@app.post("/api/drift/score")
+@app.post("/api/drift")
+@app.post("/drift")
+def calculate_brand_drift_score(req: DriftScoreRequest, request: Request) -> dict[str, Any]:
+    """
+    QONTEXT-16: Free brand drift score from any website URL as the way in.
+    Without an account, paste a URL (through the SSRF-safe fetch) and get one big score
+    for how far the site drifts from the stored brand, with the top 5 deviations and
+    'Fix it' into onboarding. Works with or without a Gemini API key.
+    """
+    try:
+        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
+
+    try:
+        signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    with STATE_LOCK:
+        if req.preset_id:
+            matched_preset = next((p for p in _load_seed_presets() if p.get("id") == req.preset_id), None)
+            if not matched_preset:
+                raise HTTPException(status_code=404, detail=f"Preset '{req.preset_id}' not found")
+            state = _ensure_brand_sections(copy.deepcopy(matched_preset))
+        else:
+            state = copy.deepcopy(load_brand_state())
+
+    return evaluate_website_brand_drift(
+        state=state,
+        normalized_url=normalized_url,
+        signals=signals,
+        notes=req.notes,
+    )
 
 
 def _detect_gradium_audio_format(audio_bytes: bytes, content_type: str | None = None, filename: str | None = None) -> tuple[str, str]:

@@ -289,6 +289,99 @@
         </form>
       </section>
 
+      <!-- Free Brand Drift Score from Any Website URL (QONTEXT-16) -->
+      <section id="section-drift-score" class="proof-sheet proof-sheet--header space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="proof-meta-kicker proof-meta-kicker--magenta">Free Instant Audit // No Account Required</span>
+              <span class="status-badge status-badge-proposed">SSRF-SAFE URL FETCH</span>
+            </div>
+            <h2 class="type-section text-2xl mt-0.5">Free Brand Drift Score from Any Website URL</h2>
+            <p class="text-xs mt-1 max-w-3xl" style="color: var(--graphite);">
+              Paste any URL to get one big score for how far the site drifts from the stored <strong id="driftStoredBrandName">Qontext</strong> brand, inspect the top 5 deviations, and click <strong>Fix it</strong> straight into onboarding.
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" data-drift-sample="https://stripe.com" class="btn-proof text-xs font-mono-code">
+              Try stripe.com
+            </button>
+            <button type="button" data-drift-sample="https://linear.app" class="btn-proof text-xs font-mono-code">
+              Try linear.app
+            </button>
+            <button type="button" data-drift-sample="https://qontext.ai" class="btn-proof text-xs font-mono-code">
+              Try qontext.ai
+            </button>
+          </div>
+        </div>
+
+        <form id="driftScoreForm" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <label for="driftUrlInput" class="sr-only">Website URL to score for brand drift</label>
+          <input
+            id="driftUrlInput"
+            type="text"
+            placeholder="Paste any website URL (e.g. https://stripe.com or linear.app)..."
+            value="https://stripe.com"
+            class="flex-1 font-mono-code text-xs"
+            required
+          />
+          <button
+            id="driftSubmitBtn"
+            type="submit"
+            class="btn-magenta font-mono-code text-xs"
+          >
+            <span>⚡ Get Free Brand Drift Score</span>
+          </button>
+        </form>
+
+        <div
+          id="driftErrorBanner"
+          role="alert"
+          class="hidden proof-mark-violation text-xs font-mono-code"
+        ></div>
+
+        <!-- Drift Score Results Container -->
+        <div id="driftResultsContainer" class="hidden pt-4 space-y-4" style="border-top: var(--border-control);">
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+            <!-- Big Drift Score Readout Card -->
+            <div class="code-proof-block flex flex-col justify-between p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="font-mono-code text-xs uppercase font-bold" style="color: var(--yellow);">Brand Drift Score</span>
+                <span id="driftSourceBadge" class="status-badge" style="background: var(--sheet); color: var(--ink);">SOURCE: HEURISTIC</span>
+              </div>
+              <div class="flex items-baseline gap-3">
+                <span id="driftBigScoreValue" class="type-display text-5xl sm:text-6xl" style="color: var(--sheet);">68</span>
+                <span class="font-mono-code text-sm" style="color: var(--yellow);">/ 100 DRIFT</span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="driftLevelBadge" class="proof-mark-pill-violation">HIGH BRAND DRIFT</span>
+                <span id="driftAlignmentBadge" class="status-badge" style="background: var(--sheet); color: var(--ink);">32% ALIGNED</span>
+              </div>
+              <p id="driftSummaryText" class="text-xs font-mono-code"></p>
+              <button
+                type="button"
+                id="driftFixItOnboardBtn"
+                class="btn-yellow w-full font-mono-code text-xs"
+              >
+                <span>✦ Fix it → Onboard &amp; Stage Fixes</span>
+              </button>
+            </div>
+
+            <!-- Top 5 Deviations List -->
+            <div class="lg:col-span-2 proof-sheet space-y-3" style="background: var(--booth);">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <span class="proof-meta-kicker proof-meta-kicker--magenta">Proof Audit Marks</span>
+                  <h3 class="type-section text-lg">Top 5 Brand Deviations</h3>
+                </div>
+                <span id="driftTargetUrlBadge" class="status-badge status-badge-proposed">https://stripe.com</span>
+              </div>
+              <div id="driftDeviationsList" class="space-y-2.5"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Onboarding Proposal Review Strip -->
       <section id="proposalReviewBanner" class="hidden proof-sheet" style="background: var(--yellow); border: var(--border-control);">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
