@@ -569,8 +569,33 @@
 
     // URL Onboarding
     const onboardForm = document.getElementById("onboardForm");
+    const onboardErrorBanner = document.getElementById("onboardErrorBanner");
+    const onboardUrlInput = document.getElementById("onboardUrlInput");
+
+    function setOnboardInlineError(msg) {
+      if (!onboardErrorBanner) return;
+      if (msg) {
+        onboardErrorBanner.textContent = msg;
+        onboardErrorBanner.classList.remove("hidden");
+        if (onboardUrlInput) {
+          onboardUrlInput.classList.add("border-rose-600");
+        }
+      } else {
+        onboardErrorBanner.textContent = "";
+        onboardErrorBanner.classList.add("hidden");
+        if (onboardUrlInput) {
+          onboardUrlInput.classList.remove("border-rose-600");
+        }
+      }
+    }
+
+    if (onboardUrlInput) {
+      onboardUrlInput.addEventListener("input", () => setOnboardInlineError(null));
+    }
+
     onboardForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      setOnboardInlineError(null);
       const urlInput = document.getElementById("onboardUrlInput");
       const notesInput = document.getElementById("onboardNotesInput");
       const btn = document.getElementById("onboardSubmitBtn");
@@ -589,8 +614,11 @@
         });
         const data = await res.json();
         if (!res.ok) {
-          showToast(data.detail || "Onboarding failed");
+          const errMsg = typeof data.detail === "string" ? data.detail : "Onboarding failed: invalid or restricted URL";
+          setOnboardInlineError(errMsg);
+          showToast(errMsg);
         } else {
+          setOnboardInlineError(null);
           renderBrand(data.brand);
           const mc = data.merge_counts || {};
           showToast(
@@ -598,6 +626,7 @@
           );
         }
       } catch (err) {
+        setOnboardInlineError("Network error during onboarding");
         showToast("Network error during onboarding");
       } finally {
         btn.disabled = false;

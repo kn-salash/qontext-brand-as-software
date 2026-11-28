@@ -282,6 +282,11 @@ def test_onboard_strong_signals_vs_weak_signals_followup_questions(
         status_code = 200
         text = rich_html
 
+    monkeypatch.setattr(
+        main_module.socket,
+        "getaddrinfo",
+        lambda host, port, proto=0: [(main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
     monkeypatch.setattr(main_module.httpx.Client, "get", lambda self, url, **kw: DummyHtmlResp())
 
     strong_resp = client.post(
@@ -519,3 +524,115 @@ def test_accept_all_and_export_brand_context(client: TestClient) -> None:
     mcp_system = data["mcp_resource"]["system"]
     for sec in ("logos", "colors", "typography", "voice", "examples", "rules"):
         assert len(mcp_system[sec]) >= 1
+
+
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "http://127.0.0.1:3101/",
+        "https://127.0.0.1/",
+        "http://localhost:8000/",
+        "localhost",
+        "http://sub.localhost/admin",
+        "http://10.0.0.1/",
+        "http://10.255.255.1:8080/internal",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://192.168.1.1/",
+        "http://172.16.0.1/",
+        "http://0.0.0.0/",
+        "http://[::1]:3101/",
+        "http://240.0.0.1/",
+        "file:///etc/passwd",
+        "ftp://ftp.example.com/file",
+        "gopher://127.0.0.1:70/",
+    ],
+)
+def test_ssrf_blocked_urls_return_422_and_never_fetched(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, blocked_url: str
+) -> None:
+    requests_made: list[str] = []
+
+    def forbidden_get(self: Any, url: str, **kwargs: Any) -> Any:
+        requests_made.append(str(url))
+        raise AssertionError(f"httpx.Client.get should never be called for blocked URL {url}")
+
+    monkeypatch.setattr(main_module.httpx.Client, "get", forbidden_get)
+
+    resp = client.post("/api/onboard/url", json={"url": blocked_url, "fetch_live": True})
+    assert resp.status_code == 422, f"Expected 422 for {blocked_url}, got {resp.status_code}: {resp.text}"
+    assert requests_made == []
+
+
+def test_ssrf_dns_rebinding_or_private_resolution_blocked_without_fetching(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests_made: list[str] = []
+
+    def forbidden_get(self: Any, url: str, **kwargs: Any) -> Any:
+        requests_made.append(str(url))
+        raise AssertionError(f"httpx.Client.get should never be called when DNS resolves to private IP: {url}")
+
+    monkeypatch.setattr(main_module.httpx.Client, "get", forbidden_get)
+
+    for private_ip in ("127.0.0.1", "10.12.34.56", "169.254.169.254", "192.168.0.10"):
+        monkeypatch.setattr(
+            main_module.socket,
+            "getaddrinfo",
+            lambda host, port, proto=0, ip=private_ip: [
+                (main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", (ip, 0))
+            ],
+        )
+        resp = client.post("/api/onboard/url", json={"url": "https://evil-internal.example.com", "fetch_live": True})
+        assert resp.status_code == 422
+        assert requests_made == []
+
+
+def test_ssrf_redirect_hops_rechecked_and_blocked(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched_urls: list[str] = []
+
+    def fake_getaddrinfo(host: str, port: Any, proto: int = 0) -> list[Any]:
+        if host in {"public.example.com", "hop2.example.com"}:
+            return [(main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        if host == "internal-alias.example.com":
+            return [(main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("10.0.0.42", 0))]
+        return [(main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    monkeypatch.setattr(main_module.socket, "getaddrinfo", fake_getaddrinfo)
+
+    class RedirectResp:
+        def __init__(self, status_code: int, location: str, text: str = "") -> None:
+            self.status_code = status_code
+            self.headers = {"location": location}
+            self.text = text
+
+    # Case 1: Redirect from public URL to http://127.0.0.1:3101/
+    def mock_get_to_loopback(self: Any, url: str, **kwargs: Any) -> Any:
+        fetched_urls.append(str(url))
+        if str(url) == "https://public.example.com":
+            return RedirectResp(302, "http://127.0.0.1:3101/secret")
+        raise AssertionError(f"Should never fetch redirect target {url}")
+
+    monkeypatch.setattr(main_module.httpx.Client, "get", mock_get_to_loopback)
+
+    resp = client.post("/api/onboard/url", json={"url": "https://public.example.com", "fetch_live": True})
+    assert resp.status_code == 422
+    assert fetched_urls == ["https://public.example.com"]
+
+    # Case 2: Multi-hop redirect where hop 2 redirects to a hostname resolving to 10.0.0.42
+    fetched_urls.clear()
+
+    def mock_get_multi_hop(self: Any, url: str, **kwargs: Any) -> Any:
+        fetched_urls.append(str(url))
+        if str(url) == "https://public.example.com":
+            return RedirectResp(301, "https://hop2.example.com/step")
+        if str(url) == "https://hop2.example.com/step":
+            return RedirectResp(302, "https://internal-alias.example.com/admin")
+        raise AssertionError(f"Should never fetch internal redirect target {url}")
+
+    monkeypatch.setattr(main_module.httpx.Client, "get", mock_get_multi_hop)
+
+    resp2 = client.post("/api/onboard/url", json={"url": "https://public.example.com", "fetch_live": True})
+    assert resp2.status_code == 422
+    assert fetched_urls == ["https://public.example.com", "https://hop2.example.com/step"]

@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import copy
 import html
+import ipaddress
 import json
 import os
 import re
+import socket
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -226,15 +228,109 @@ def save_brand_state(state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
-def normalize_url(raw_url: str) -> str:
+BLOCKED_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata.google.internal",
+    "metadata",
+}
+
+
+def _validate_ip_address(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, label: str = "Host") -> None:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
+        _validate_ip_address(ip_obj.ipv4_mapped, label)
+    if (
+        ip_obj.is_loopback
+        or ip_obj.is_private
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    ):
+        raise ValueError(
+            f"{label} resolves to a restricted internal, loopback, link-local, or reserved IP address ({ip_obj})"
+        )
+
+
+def _validate_public_hostname(hostname: str, resolve_dns: bool = False) -> None:
+    host = hostname.strip().lower().rstrip(".")
+    if not host:
+        raise ValueError("Please enter a valid website URL (e.g. https://stripe.com)")
+
+    if (
+        host in BLOCKED_HOSTNAMES
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+    ):
+        raise ValueError("Internal or loopback hosts (such as localhost) are not allowed")
+
+    # Direct IP literal check (including bracketed IPv6 stripped by urlparse.hostname)
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+
+    if ip_obj is not None:
+        _validate_ip_address(ip_obj, f"Host '{hostname}'")
+        return
+
+    # Catch numeric / shorthand IPv4 notations (e.g. 127.1, 0x7f000001, octal)
+    try:
+        packed = socket.inet_aton(host)
+        ip_v4 = ipaddress.IPv4Address(packed)
+        _validate_ip_address(ip_v4, f"Host '{hostname}'")
+        return
+    except OSError:
+        pass
+
+    if "." not in host:
+        raise ValueError("Please enter a valid public website URL (e.g. https://stripe.com)")
+
+    if resolve_dns:
+        try:
+            addr_infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        except socket.gaierror as exc:
+            raise ValueError(f"Could not resolve hostname '{hostname}'") from exc
+        if not addr_infos:
+            raise ValueError(f"Could not resolve hostname '{hostname}'")
+        for info in addr_infos:
+            sockaddr = info[4]
+            if not sockaddr:
+                continue
+            resolved_ip_str = str(sockaddr[0]).split("%")[0]
+            try:
+                resolved_ip = ipaddress.ip_address(resolved_ip_str)
+            except ValueError as exc:
+                raise ValueError(f"Invalid IP resolved for '{hostname}'") from exc
+            _validate_ip_address(resolved_ip, f"Host '{hostname}'")
+
+
+def normalize_url(raw_url: str, resolve_dns: bool = False) -> str:
     cleaned = raw_url.strip()
     if not cleaned:
         raise ValueError("URL cannot be empty")
-    if not re.match(r"^https?://", cleaned, re.IGNORECASE):
+    scheme_match = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*):", cleaned)
+    if scheme_match:
+        scheme = scheme_match.group(1).lower()
+        if scheme not in {"http", "https"}:
+            raise ValueError("Only http:// and https:// URLs are allowed")
+        if not re.match(r"^https?://", cleaned, re.IGNORECASE):
+            raise ValueError("Please enter a valid http(s) URL (e.g. https://stripe.com)")
+    else:
         cleaned = "https://" + cleaned
+
     parsed = urlparse(cleaned)
-    if not parsed.netloc or ("." not in parsed.netloc and parsed.hostname != "localhost"):
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError("Only http:// and https:// URLs are allowed")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs with embedded credentials are not allowed")
+    if not parsed.netloc or not parsed.hostname:
         raise ValueError("Please enter a valid website URL (e.g. https://stripe.com)")
+
+    _validate_public_hostname(parsed.hostname, resolve_dns=resolve_dns)
     return cleaned
 
 
@@ -396,20 +492,38 @@ def extract_signals_from_html(raw_html: str, url: str) -> dict[str, Any]:
     }
 
 
+MAX_REDIRECT_HOPS = 5
+
+
 def fetch_website_signals(url: str, allow_network: bool = True) -> dict[str, Any]:
     if not allow_network:
         return {"url": url, "fetched": False}
+
+    current_url = normalize_url(url, resolve_dns=True)
+    headers = {
+        "User-Agent": "QontextBrandAgent/1.0 (+https://qontext.ai)",
+        "Accept": "text/html,application/xhtml+xml",
+    }
     try:
-        headers = {
-            "User-Agent": "QontextBrandAgent/1.0 (+https://qontext.ai)",
-            "Accept": "text/html,application/xhtml+xml",
-        }
-        with httpx.Client(timeout=4.0, follow_redirects=True) as client:
-            resp = client.get(url, headers=headers)
-            if resp.status_code < 400 and resp.text:
-                signals = extract_signals_from_html(resp.text[:80000], url)
-                signals["fetched"] = True
-                return signals
+        with httpx.Client(timeout=4.0, follow_redirects=False) as client:
+            for _ in range(MAX_REDIRECT_HOPS + 1):
+                resp = client.get(current_url, headers=headers)
+                if resp.status_code in {301, 302, 303, 307, 308}:
+                    location = (resp.headers.get("location") or "").strip() if hasattr(resp, "headers") and resp.headers else ""
+                    if not location:
+                        return {"url": url, "fetched": False}
+                    next_url = urljoin(current_url, location)
+                    current_url = normalize_url(next_url, resolve_dns=True)
+                    continue
+                if resp.status_code < 400 and getattr(resp, "text", ""):
+                    signals = extract_signals_from_html(resp.text[:80000], current_url)
+                    signals["fetched"] = True
+                    return signals
+                break
+            else:
+                raise ValueError(f"Too many redirects (exceeded {MAX_REDIRECT_HOPS} hops)")
+    except ValueError:
+        raise
     except Exception:
         pass
     return {"url": url, "fetched": False}
@@ -1185,7 +1299,7 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
 @app.post("/api/onboard/url")
 def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
     try:
-        normalized_url = normalize_url(req.url)
+        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1196,7 +1310,10 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
             combined_notes = f"{combined_notes} | Follow-up answers: {formatted_answers}".strip(" |")
 
     steps: list[str] = [f"Normalized target URL to {normalized_url}"]
-    signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
+    try:
+        signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if signals.get("fetched"):
         steps.append(
             f"Inspected live HTML DOM (found {len(signals.get('detected_hex_colors', []))} hex tokens, "
