@@ -1260,8 +1260,12 @@
       const statusBtn = e.target.closest("[data-status-toggle]");
       if (statusBtn) {
         const [section, itemId, newStatus] = statusBtn.getAttribute("data-status-toggle").split(":");
-        const res = await fetch(`/api/brand/${section}/${itemId}`, {
-          method: "PATCH",
+        const isAcceptAction = newStatus === "accepted";
+        const endpoint = isAcceptAction
+          ? `/api/brand/${section}/${itemId}/accept`
+          : `/api/brand/${section}/${itemId}`;
+        const res = await fetch(endpoint, {
+          method: isAcceptAction ? "POST" : "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: newStatus }),
         });
