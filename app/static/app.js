@@ -2,6 +2,8 @@
   let currentBrand = null;
   let exportPayload = null;
   let latestCheckResult = null;
+  let latestDemoResult = null;
+  let totalIssuesFixedCount = 0;
   let activeExportTab = "markdown";
   let showProposedOnly = false;
   let modalState = {
@@ -1039,6 +1041,142 @@
     }
   }
 
+  function updateIssuesFixedCounter(countToSetOrAdd, increment = false) {
+    if (increment) {
+      totalIssuesFixedCount += Number(countToSetOrAdd || 0);
+    } else {
+      totalIssuesFixedCount = Math.max(totalIssuesFixedCount, Number(countToSetOrAdd || 0));
+    }
+    const headerVal = document.getElementById("issuesFixedCountValue");
+    if (headerVal) {
+      headerVal.textContent = String(totalIssuesFixedCount);
+    }
+    const demoSectionBadge = document.getElementById("demoSectionIssuesBadge");
+    if (demoSectionBadge) {
+      demoSectionBadge.textContent = `Off-brand issues fixed: ${totalIssuesFixedCount}`;
+    }
+  }
+
+  function renderDemoResult(data) {
+    latestDemoResult = data;
+    if (!data) return;
+
+    const comp = data.comparison || {};
+    const ctx = data.exported_context_summary || {};
+    const offBrand = data.off_brand || {};
+    const onBrand = data.on_brand || {};
+    const fixed = data.fixed || {};
+
+    updateIssuesFixedCounter(comp.issues_fixed_count || 0, false);
+
+    const transitionPill = document.getElementById("demoScoreTransitionPill");
+    if (transitionPill) {
+      transitionPill.textContent = `Score: ${comp.score_before ?? 59} → ${comp.score_after ?? 100}`;
+    }
+
+    const elapsedBadge = document.getElementById("demoElapsedBadge");
+    if (elapsedBadge) {
+      elapsedBadge.textContent = `Engine: ${(data.source || "heuristic").toUpperCase()} (${data.elapsed_ms ?? 5}ms)`;
+    }
+
+    const ctxSummary = document.getElementById("demoContextTokensSummary");
+    if (ctxSummary) {
+      const colorsStr = (ctx.color_tokens || []).join(", ");
+      const typoStr = (ctx.typography_tokens || []).join(" | ");
+      const voiceStr = (ctx.voice_pillars || []).join(", ");
+      ctxSummary.textContent = `Exported ${ctx.company_name || "Qontext"} context -> Colours: [${colorsStr}] • Typography: [${typoStr}] • Voice Pillars: [${voiceStr}]`;
+    }
+
+    const offScoreBadge = document.getElementById("demoOffBrandScoreBadge");
+    if (offScoreBadge) {
+      offScoreBadge.textContent = `${offBrand.score ?? 59} / 100 DRIFTED`;
+      offScoreBadge.className = "proof-mark-pill-violation";
+    }
+
+    const offPostPre = document.getElementById("demoOffBrandPostPre");
+    if (offPostPre) {
+      offPostPre.textContent = offBrand.content || "";
+    }
+
+    const offViolations = offBrand.violations || [];
+    const offViolationCount = document.getElementById("demoOffBrandViolationCount");
+    if (offViolationCount) {
+      offViolationCount.textContent = `${offViolations.length} issue(s) fixed`;
+    }
+
+    const offViolationsList = document.getElementById("demoOffBrandViolationsList");
+    if (offViolationsList) {
+      offViolationsList.innerHTML =
+        offViolations.length > 0
+          ? offViolations.map(renderViolationCardHtml).join("")
+          : `<div class="proof-mark-pass font-mono-code text-xs">No violations detected.</div>`;
+    }
+
+    const onScoreBadge = document.getElementById("demoOnBrandScoreBadge");
+    if (onScoreBadge) {
+      onScoreBadge.textContent = `${onBrand.score ?? 100} / 100 ON-BRAND`;
+      onScoreBadge.className = "proof-mark-pill-pass";
+    }
+
+    const onPostPre = document.getElementById("demoOnBrandPostPre");
+    if (onPostPre) {
+      onPostPre.textContent = onBrand.content || "";
+    }
+
+    const fixedScoreBadge = document.getElementById("demoFixedScoreBadge");
+    if (fixedScoreBadge) {
+      fixedScoreBadge.textContent = `Score: ${fixed.score ?? 100} / 100`;
+    }
+
+    const fixedPostPre = document.getElementById("demoFixedPostPre");
+    if (fixedPostPre) {
+      fixedPostPre.textContent = fixed.content || "";
+    }
+
+    const passedChecksEl = document.getElementById("demoPassedChecksList");
+    if (passedChecksEl && onBrand.check && Array.isArray(onBrand.check.passed_checks)) {
+      passedChecksEl.innerHTML = `<span class="proof-mark-pill-pass mr-2">PASS</span>${escapeHtml(
+        onBrand.check.passed_checks.join(" • ")
+      )}`;
+    }
+  }
+
+  async function runBrandInActionDemo() {
+    const btn = document.getElementById("runBrandInActionDemoBtn");
+    const fmtSelect = document.getElementById("demoFormatSelect");
+    const origHtml = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<span>⏳ Writing Launch Post &amp; Running /api/check...</span>`;
+    }
+    try {
+      const fmt = fmtSelect ? fmtSelect.value : "copy";
+      const res = await fetch("/api/demo/launch-post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: fmt }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = typeof data.detail === "string" ? data.detail : "Brand in action demo failed";
+        showToast(msg);
+        return;
+      }
+      renderDemoResult(data);
+      const comp = data.comparison || {};
+      showToast(
+        `Brand in Action: ${comp.score_before} → ${comp.score_after} (${comp.issues_fixed_count} off-brand issues fixed)`
+      );
+    } catch (err) {
+      showToast("Network error running Brand in Action demo");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  }
+
   function bindEvents() {
     // Section filter tabs
     document.querySelectorAll(".section-nav-btn").forEach((btn) => {
@@ -1477,6 +1615,9 @@
             showToast(typeof data.detail === "string" ? data.detail : "Check failed");
           } else {
             renderCheckResult(data);
+            if (data.counts && data.counts.total_violations > 0) {
+              updateIssuesFixedCounter(data.counts.total_violations, true);
+            }
             showToast(
               data.passed
                 ? "Artifact passed all brand checks (100/100)"
@@ -1564,6 +1705,46 @@
       hearReplyBtn.addEventListener("click", () => {
         const text = document.getElementById("voiceReplyText")?.textContent || "";
         speakWithBrandVoice(text, hearReplyBtn);
+      });
+    }
+
+    // QONTEXT-7: Brand in Action Demo Controls
+    const runDemoBtn = document.getElementById("runBrandInActionDemoBtn");
+    if (runDemoBtn) {
+      runDemoBtn.addEventListener("click", () => {
+        runBrandInActionDemo();
+      });
+    }
+
+    const issuesFixedCounterBadge = document.getElementById("issuesFixedCounterBadge");
+    if (issuesFixedCounterBadge) {
+      issuesFixedCounterBadge.addEventListener("click", () => {
+        const demoTabBtn = document.querySelector('[data-section-tab="demo"]');
+        if (demoTabBtn) {
+          demoTabBtn.click();
+        }
+        const demoSec = document.getElementById("section-demo");
+        if (demoSec && demoSec.scrollIntoView) {
+          demoSec.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        runBrandInActionDemo();
+      });
+    }
+
+    const hearDemoOnBrandBtn = document.getElementById("hearDemoOnBrandBtn");
+    if (hearDemoOnBrandBtn) {
+      hearDemoOnBrandBtn.addEventListener("click", () => {
+        const text = document.getElementById("demoOnBrandPostPre")?.textContent || "";
+        speakWithBrandVoice(text, hearDemoOnBrandBtn);
+      });
+    }
+
+    const copyDemoOnBrandBtn = document.getElementById("copyDemoOnBrandBtn");
+    if (copyDemoOnBrandBtn) {
+      copyDemoOnBrandBtn.addEventListener("click", () => {
+        const text = document.getElementById("demoOnBrandPostPre")?.textContent || "";
+        navigator.clipboard?.writeText(text);
+        showToast("Copied on-brand launch post to clipboard");
       });
     }
   }

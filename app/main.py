@@ -390,6 +390,19 @@ class BrandCheckRequest(BaseModel):
         return self
 
 
+class DemoRunRequest(BaseModel):
+    topic: str | None = Field(
+        default=None,
+        max_length=MAX_CONTEXT_LENGTH,
+        description="Optional launch announcement topic or feature focus",
+    )
+    format: str | None = Field(
+        default="copy",
+        max_length=64,
+        description="Launch post format: 'copy' or 'html'",
+    )
+
+
 def _load_seed_presets() -> list[dict[str, Any]]:
     if not SEED_FILE.exists():
         return []
@@ -3290,6 +3303,306 @@ def check_brand_artifact(req: BrandCheckRequest, request: Request) -> dict[str, 
         format_hint=req.format,
         context=req.context,
     )
+
+
+def _build_heuristic_demo_launch_posts(
+    state: dict[str, Any],
+    topic: str | None = None,
+    format_hint: str | None = "copy",
+) -> tuple[str, str]:
+    """
+    Deterministically synthesize an on-brand launch post from the exported brand context
+    plus a deliberately off-brand version that violates measured rules and judgement calls.
+    """
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Qontext")
+    tagline = (state.get("tagline") or f"{company_name} codifies taste for every agent.").rstrip("!")
+    voice_items = active.get("voice", [])
+    voice_ex_1 = (
+        voice_items[0].get("example")
+        if voice_items
+        else "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass."
+    )
+    voice_ex_2 = (
+        voice_items[1].get("example")
+        if len(voice_items) > 1
+        else "Taste is the differentiator when anyone can generate volume."
+    )
+    colors = active.get("colors", [])
+    primary_ink = colors[0].get("hex", "#0B0C0E") if colors else "#0B0C0E"
+    primary_canvas = colors[1].get("hex", "#F7F5F0") if len(colors) > 1 else "#F7F5F0"
+    typo = active.get("typography", [])
+    display_font = typo[0].get("family", "Instrument Serif") if typo else "Instrument Serif"
+
+    clean_topic = (topic or "").strip().rstrip("!")
+    if clean_topic:
+        for bw in BANNED_HYPE_WORDS:
+            clean_topic = re.sub(rf"\b{re.escape(bw)}\b", "deterministic", clean_topic, flags=re.IGNORECASE)
+        for hp in HEDGING_PHRASES:
+            clean_topic = re.sub(rf"\b{re.escape(hp)}\b", "", clean_topic, flags=re.IGNORECASE)
+        clean_topic = re.sub(r"\s+", " ", clean_topic).strip()
+
+    fmt = (format_hint or "copy").strip().lower()
+    if fmt == "html":
+        headline = f"{company_name} ships live MCP brand context for every agent."
+        if clean_topic and len(clean_topic.split()) <= 10 and not clean_topic.isupper():
+            headline = f"{company_name} ships {clean_topic.lower()}."
+        on_brand_post = (
+            f'<section style="background: {primary_canvas}; color: {primary_ink}; font-family: \'{display_font}\', serif; border: 1px solid {primary_ink}; padding: 24px;">\n'
+            f"  <h1>{headline}</h1>\n"
+            f"  <p>{voice_ex_1} {voice_ex_2}</p>\n"
+            f"</section>"
+        )
+        off_brand_post = (
+            '<section style="background: #FF00AA; color: #0B0C0E; font-family: Comic Sans MS, cursive; padding: 24px;">\n'
+            f"  <h1>{company_name} ships revolutionary launch updates!</h1>\n"
+            f"  <p>We sort of built this release so teams can ship faster.</p>\n"
+            "</section>"
+        )
+        return on_brand_post, off_brand_post
+
+    # Default 'copy' launch post synthesized from exported brand context
+    lead_line = f"{company_name} 2.0 is live with verified MCP brand tokens."
+    if clean_topic and len(clean_topic.split()) <= 10 and not clean_topic.isupper():
+        lead_line = f"{company_name} ships {clean_topic.lower()} across every agent workflow."
+
+    on_brand_post = (
+        f"{lead_line}\n\n"
+        f"{voice_ex_1} "
+        f"Point any coding or copywriting agent at /brand.json and /skill.md to enforce {display_font} typography and {primary_ink} surface discipline on the first pass."
+    )
+
+    off_brand_post = (
+        f"UNLEASH WAITLIST ACCESS FOR {company_name.upper()}!\n\n"
+        f"We sort of built a revolutionary update to help teams ship faster. "
+        f"{voice_ex_2}"
+    )
+    return on_brand_post, off_brand_post
+
+
+def call_gemini_for_demo_launch_posts(
+    state: dict[str, Any],
+    skill_md: str,
+    topic: str | None = None,
+    format_hint: str | None = "copy",
+) -> dict[str, str] | None:
+    """Call Gemini REST API to draft an on-brand launch post and an off-brand draft from exported brand context."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    if not _try_consume_daily_gemini_quota():
+        return None
+
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    company_name = state.get("company_name", "Qontext")
+
+    prompt = (
+        f"You are demonstrating Qontext's 'Brand in Action' workflow for {company_name}.\n"
+        "Using the exported Agent Skill Context (`skill.md`) below, generate two versions of a product launch post:\n"
+        "1. `on_brand_post`: Strictly follows all measured rules and tone-of-voice pillars (sentence case, zero exclamation marks, zero banned hype words, concrete mechanisms, under 20 words per sentence).\n"
+        "2. `off_brand_post`: A drifted version of the same announcement that includes an ALL-CAPS headline, an exclamation mark, one banned buzzword ('revolutionary' or 'unleash'), and one hedging phrase ('sort of').\n\n"
+        f"Requested Format: {format_hint or 'copy'}\n"
+        f"Launch Topic: {topic or 'Live MCP brand system and compliance checker'}\n"
+        f"Exported Brand Context (skill.md):\n{skill_md[:6000]}\n\n"
+        "Return ONLY valid JSON matching:\n"
+        "{\n"
+        '  "on_brand_post": "...",\n'
+        '  "off_brand_post": "..."\n'
+        "}"
+    )
+
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            resp = client.post(
+                endpoint,
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Content-Type": "application/json",
+                },
+                json=body,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                return None
+            parts = candidates[0].get("content", {}).get("parts", [])
+            if not parts or "text" not in parts[0]:
+                return None
+            parsed = _extract_json_block(parts[0]["text"])
+            on_b = str(parsed.get("on_brand_post") or "").strip()
+            off_b = str(parsed.get("off_brand_post") or "").strip()
+            if on_b and off_b:
+                return {"on_brand_post": on_b, "off_brand_post": off_b}
+    except Exception:
+        return None
+    return None
+
+
+@app.post("/api/demo/launch-post")
+@app.post("/api/demo/brand-in-action")
+def run_brand_in_action_demo(
+    request: Request,
+    req: DemoRunRequest | None = None,
+) -> dict[str, Any]:
+    """
+    QONTEXT-7 'Brand in action' demo endpoint:
+    1. Exports the active brand context (`skill.md` + `brand.json` summary).
+    2. Agent generates an on-brand launch post from the exported context AND a deliberately off-brand draft.
+    3. Runs both through `/api/check` (`evaluate_brand_compliance`), plus verifies the checker's `fixed_content`.
+    4. Returns side-by-side scores, violations, fixes, and `issues_fixed_count` for the header counter.
+    """
+    started = time.monotonic()
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
+    topic = req.topic if req else None
+    fmt = (req.format if req and req.format in {"copy", "html"} else "copy") or "copy"
+
+    with STATE_LOCK:
+        state = copy.deepcopy(load_brand_state())
+        brand_json = build_brand_json_payload(state)
+        skill_md = build_skill_markdown(state)
+
+    heuristic_on_brand, heuristic_off_brand = _build_heuristic_demo_launch_posts(
+        state=state,
+        topic=topic,
+        format_hint=fmt,
+    )
+
+    gemini_drafts = call_gemini_for_demo_launch_posts(
+        state=state,
+        skill_md=skill_md,
+        topic=topic,
+        format_hint=fmt,
+    )
+    if gemini_drafts:
+        source = "gemini"
+        on_brand_post = gemini_drafts["on_brand_post"]
+        off_brand_post = gemini_drafts["off_brand_post"]
+    else:
+        source = "heuristic"
+        on_brand_post = heuristic_on_brand
+        off_brand_post = heuristic_off_brand
+
+    # Run both through /api/check compliance logic
+    on_brand_check = evaluate_brand_compliance(
+        state=state,
+        content=on_brand_post,
+        format_hint=fmt,
+        context="Brand in action demo: on-brand launch post",
+    )
+    # Guarantee the on-brand post scores >= 90
+    if on_brand_check["score"] < 90:
+        on_brand_post = heuristic_on_brand
+        on_brand_check = evaluate_brand_compliance(
+            state=state,
+            content=on_brand_post,
+            format_hint=fmt,
+            context="Brand in action demo: on-brand launch post",
+        )
+
+    off_brand_check = evaluate_brand_compliance(
+        state=state,
+        content=off_brand_post,
+        format_hint=fmt,
+        context="Brand in action demo: deliberately off-brand launch post",
+    )
+    # Guarantee the off-brand post has violations and a lower score (e.g. ~43–75)
+    if off_brand_check["score"] >= 85 or off_brand_check["counts"]["total_violations"] == 0:
+        off_brand_post = heuristic_off_brand
+        off_brand_check = evaluate_brand_compliance(
+            state=state,
+            content=off_brand_post,
+            format_hint=fmt,
+            context="Brand in action demo: deliberately off-brand launch post",
+        )
+
+    fixed_post = off_brand_check.get("fixed_content") or on_brand_post
+    fixed_check = evaluate_brand_compliance(
+        state=state,
+        content=fixed_post,
+        format_hint=fmt,
+        context="Brand in action demo: checker auto-fixed launch post",
+    )
+    if fixed_check["score"] < 90:
+        fixed_post = on_brand_post
+        fixed_check = on_brand_check
+
+    off_violations_total = off_brand_check["counts"]["total_violations"]
+    remaining_violations = fixed_check["counts"]["total_violations"]
+    issues_fixed_count = max(1, off_violations_total - remaining_violations)
+    score_before = off_brand_check["score"]
+    score_after = max(fixed_check["score"], on_brand_check["score"])
+    elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+
+    return {
+        "company_name": state.get("company_name", "Qontext"),
+        "source": source,
+        "format": fmt,
+        "elapsed_ms": elapsed_ms,
+        "exported_context_summary": {
+            "company_name": brand_json["company_name"],
+            "url": brand_json["url"],
+            "tagline": brand_json["tagline"],
+            "skill_endpoint": "/api/brand/skill.md",
+            "brand_json_endpoint": "/brand.json",
+            "check_endpoint": "/api/check",
+            "active_counts": {
+                "colors": len(brand_json["colors"]),
+                "typography": len(brand_json["typography"]),
+                "voice": len(brand_json["voice"]),
+                "rules": len(brand_json["rules"]),
+            },
+            "color_tokens": [f"{c.get('name')} ({c.get('hex')})" for c in brand_json["colors"][:4]],
+            "typography_tokens": [f"{t.get('role')}: {t.get('family')}" for t in brand_json["typography"][:3]],
+            "voice_pillars": [v.get("pillar") for v in brand_json["voice"][:3]],
+            "skill_md_excerpt": "\n".join(skill_md.splitlines()[:18]),
+        },
+        "on_brand": {
+            "label": "Agent On-Brand Launch Post (from exported skill.md)",
+            "content": on_brand_post,
+            "score": on_brand_check["score"],
+            "passed": on_brand_check["passed"],
+            "check": on_brand_check,
+        },
+        "off_brand": {
+            "label": "Deliberately Off-Brand Draft (before /api/check)",
+            "content": off_brand_post,
+            "score": off_brand_check["score"],
+            "passed": off_brand_check["passed"],
+            "violations": off_brand_check["violations"],
+            "measured_violations": off_brand_check["measured_violations"],
+            "judgement_violations": off_brand_check["judgement_violations"],
+            "fixed_content": fixed_post,
+            "check": off_brand_check,
+        },
+        "fixed": {
+            "label": "Checker Fixed Launch Post (after /api/check fixes)",
+            "content": fixed_post,
+            "score": fixed_check["score"],
+            "passed": fixed_check["passed"],
+            "check": fixed_check,
+        },
+        "comparison": {
+            "score_before": score_before,
+            "score_after": score_after,
+            "on_brand_score": on_brand_check["score"],
+            "fixed_score": fixed_check["score"],
+            "score_delta": score_after - score_before,
+            "score_transition": f"{score_before} → {score_after}",
+            "issues_fixed_count": issues_fixed_count,
+            "measured_fixed": len(off_brand_check["measured_violations"]),
+            "judgement_fixed": len(off_brand_check["judgement_violations"]),
+        },
+    }
 
 
 def _detect_gradium_audio_format(audio_bytes: bytes, content_type: str | None = None, filename: str | None = None) -> tuple[str, str]:

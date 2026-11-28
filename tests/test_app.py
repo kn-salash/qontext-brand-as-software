@@ -2224,3 +2224,140 @@ def test_qontext_6_mcp_jsonrpc_tools_list_and_calls_and_api_brand_skill_md(
     )
     assert invalid_json.status_code == 200
     assert invalid_json.json()["error"]["code"] == -32700
+
+
+def test_qontext_7_brand_in_action_demo_heuristic_and_mocked_gemini_and_ui_elements(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-7:
+    - Landing page includes the 'Brand in Action Demo' tab (`data-section-tab="demo"`, `#section-demo`),
+      header counter 'Off-brand issues fixed' (`#issuesFixedCounterBadge`, `#issuesFixedCountValue`),
+      and the short pricing hypothesis (`#section-pricing`).
+    - POST /api/demo/launch-post (and /api/demo/brand-in-action) generates an on-brand launch post
+      from exported context (`skill.md` & `brand.json`), runs it plus a deliberately off-brand version
+      through /api/check compliance logic, and returns side-by-side scores (e.g. ~59 -> 90+) and fixes
+      in one click in under 30s on the Qontext preset without a Gemini key via heuristics.
+    - Also verifies Gemini-backed generation when GEMINI_API_KEY is set and mocked.
+    """
+    # 1. Verify UI elements on GET /
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    html_text = index_resp.text
+    assert 'data-section-tab="demo"' in html_text
+    assert 'id="section-demo"' in html_text
+    assert "Off-brand issues fixed" in html_text
+    assert 'id="issuesFixedCounterBadge"' in html_text
+    assert 'id="issuesFixedCountValue"' in html_text
+    assert 'id="runBrandInActionDemoBtn"' in html_text
+    assert 'id="section-pricing"' in html_text
+    assert "Pricing Hypothesis" in html_text
+
+    # 2. Run one-click demo on Qontext preset without a Gemini key (heuristics)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    demo_resp = client.post("/api/demo/launch-post", json={"format": "copy"})
+    assert demo_resp.status_code == 200
+    demo_data = demo_resp.json()
+
+    assert demo_data["company_name"] == "Qontext"
+    assert demo_data["source"] == "heuristic"
+    assert demo_data["elapsed_ms"] < 30000  # well under 30s
+
+    # Exported context summary is populated from /api/brand/skill.md and /brand.json
+    ctx_summary = demo_data["exported_context_summary"]
+    assert ctx_summary["company_name"] == "Qontext"
+    assert ctx_summary["skill_endpoint"] == "/api/brand/skill.md"
+    assert len(ctx_summary["color_tokens"]) >= 1
+    assert len(ctx_summary["typography_tokens"]) >= 1
+    assert len(ctx_summary["voice_pillars"]) >= 1
+    assert "name: qontext-brand-system" in ctx_summary["skill_md_excerpt"]
+
+    # Off-brand draft has violations and lower score; On-brand and fixed versions score >= 90
+    off_b = demo_data["off_brand"]
+    on_b = demo_data["on_brand"]
+    fixed_b = demo_data["fixed"]
+    comp = demo_data["comparison"]
+
+    assert off_b["passed"] is False
+    assert off_b["score"] < 80
+    assert len(off_b["violations"]) >= 2
+    assert len(off_b["measured_violations"]) >= 1
+    assert len(off_b["judgement_violations"]) >= 1
+
+    assert on_b["score"] >= 90
+    assert on_b["passed"] is True
+    assert fixed_b["score"] >= 90
+    assert comp["score_before"] == off_b["score"]
+    assert comp["score_after"] >= 90
+    assert comp["score_delta"] > 0
+    assert comp["issues_fixed_count"] >= 2
+
+    # Verify the on-brand and off-brand results match direct POST /api/check evaluations
+    direct_on_check = client.post("/api/check", json={"content": on_b["content"], "format": "copy"}).json()
+    direct_off_check = client.post("/api/check", json={"content": off_b["content"], "format": "copy"}).json()
+    assert on_b["score"] == direct_on_check["score"]
+    assert off_b["score"] == direct_off_check["score"]
+
+    # 3. Also test HTML format mode and alias endpoint /api/demo/brand-in-action
+    html_demo_resp = client.post("/api/demo/brand-in-action", json={"format": "html", "topic": "MCP token server"})
+    assert html_demo_resp.status_code == 200
+    html_demo = html_demo_resp.json()
+    assert html_demo["format"] == "html"
+    assert html_demo["off_brand"]["score"] < 80
+    assert html_demo["on_brand"]["score"] >= 90
+    assert html_demo["comparison"]["issues_fixed_count"] >= 2
+
+    # 4. Test with mocked Gemini key
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+    class DummyGeminiDemoResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "on_brand_post": (
+                                                "Qontext 2.0 ships live MCP brand tokens.\n\n"
+                                                "Codify typographic hierarchy and colour rules so every agent ships on-brand on the first pass."
+                                            ),
+                                            "off_brand_post": (
+                                                "UNLEASH WAITLIST ACCESS FOR QONTEXT!\n\n"
+                                                "We sort of built a revolutionary update to help teams ship faster."
+                                            ),
+                                            "judgement_violations": [],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            assert kwargs["headers"]["x-goog-api-key"] == "test-fake-gemini-key"
+            return DummyGeminiDemoResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_post)
+
+    gemini_demo_resp = client.post("/api/demo/launch-post", json={"format": "copy"})
+    assert gemini_demo_resp.status_code == 200
+    gemini_demo = gemini_demo_resp.json()
+    assert gemini_demo["source"] == "gemini"
+    assert gemini_demo["on_brand"]["score"] >= 90
+    assert gemini_demo["off_brand"]["score"] < 80
+    assert gemini_demo["comparison"]["issues_fixed_count"] >= 2

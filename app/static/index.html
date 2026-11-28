@@ -53,6 +53,15 @@
           <span id="geminiStatusText">Engine: Heuristic + Gemini Ready</span>
         </div>
 
+        <button
+          id="issuesFixedCounterBadge"
+          type="button"
+          class="btn-yellow text-xs font-mono-code"
+          title="Jump to Brand in Action Launch Post Demo"
+        >
+          <span>⚡ Off-brand issues fixed: <strong id="issuesFixedCountValue">0</strong></span>
+        </button>
+
         <button id="acceptAllBtn" type="button" class="btn-pass text-xs font-mono-code">
           <span>✓ Accept All Proposed</span>
         </button>
@@ -175,6 +184,10 @@
         <button data-section-tab="checker" type="button" class="section-nav-btn text-xs">
           <span>07. Proofing Booth Checker</span>
           <span class="section-nav-count">/check</span>
+        </button>
+        <button data-section-tab="demo" type="button" class="section-nav-btn text-xs">
+          <span>08. Brand in Action Demo</span>
+          <span class="section-nav-count">60→100</span>
         </button>
       </nav>
 
@@ -577,6 +590,174 @@
               <pre id="checkFixedOutputPre" class="font-mono-code text-xs"></pre>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- 08. BRAND IN ACTION DEMO: AGENT WRITES LAUNCH POST, CHECKER FIXES IT -->
+      <section id="section-demo" class="brand-section space-y-4">
+        <div class="proof-sheet proof-sheet--header space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="proof-meta-kicker proof-meta-kicker--cyan">08 // Brand in Action — One-Click Proof Loop</span>
+                <span id="demoSectionIssuesBadge" class="status-badge status-badge-proposed">Off-brand issues fixed: 0</span>
+                <span id="demoScoreTransitionPill" class="status-badge status-badge-accepted">Score: 60 → 90+</span>
+              </div>
+              <h2 class="type-section text-2xl mt-1">Agent Writes a Launch Post, Checker Fixes It</h2>
+              <p class="text-xs mt-1 max-w-3xl" style="color: var(--graphite);">
+                Generates an on-brand launch post from the exported brand context (<code>/api/brand/skill.md</code> &amp; <code>/brand.json</code>), runs it alongside a deliberately off-brand draft through <code>POST /api/check</code>, and displays the score transition and auto-fixed proof side by side.
+              </p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <select id="demoFormatSelect" aria-label="Launch post format" class="w-auto font-mono-code text-xs">
+                <option value="copy">Format: Launch Post Copy</option>
+                <option value="html">Format: Launch Banner HTML</option>
+              </select>
+              <button id="runBrandInActionDemoBtn" type="button" class="btn-cyan font-mono-code text-xs">
+                <span>⚡ Run 1-Click Launch Post Demo</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Exported Brand Context Strip used by the Agent -->
+          <div id="demoExportContextStrip" class="p-3 font-mono-code text-xs space-y-1.5" style="background: var(--booth); border: var(--border-control);">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="proof-meta-kicker">Exported Context Read by Agent (`GET /api/brand/skill.md` + `GET /brand.json`)</span>
+              <span id="demoElapsedBadge" class="status-badge" style="background: var(--ink); color: var(--sheet);">Ready (&lt;1s heuristic / Gemini)</span>
+            </div>
+            <p id="demoContextTokensSummary" class="text-xs">
+              Click <strong>⚡ Run 1-Click Launch Post Demo</strong> to synthesize a launch announcement from the active brand context and run both drafts through <code>/api/check</code>.
+            </p>
+          </div>
+
+          <!-- Side-by-Side Comparison Grid -->
+          <div id="demoComparisonGrid" class="proof-grid-2">
+            <!-- Left Column: Deliberately Off-Brand Draft -> Checked by /api/check -->
+            <div class="proof-sheet space-y-3" style="background: var(--booth);">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <span class="proof-meta-kicker proof-meta-kicker--magenta">1. Deliberately Off-Brand Launch Draft</span>
+                  <h3 class="type-section text-base">Before Checker (`POST /api/check`)</h3>
+                </div>
+                <span id="demoOffBrandScoreBadge" class="proof-mark-pill-violation">59 / 100 DRIFTED</span>
+              </div>
+              <pre id="demoOffBrandPostPre" class="font-mono-code text-xs">UNLEASH WAITLIST ACCESS FOR QONTEXT!
+
+We sort of built a revolutionary update to help teams ship faster. Taste is the differentiator when anyone can generate volume.</pre>
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="proof-meta-kicker proof-meta-kicker--magenta">Violations Flagged &amp; Fixes Applied</span>
+                  <span id="demoOffBrandViolationCount" class="status-badge status-badge-rejected">3 issues</span>
+                </div>
+                <div id="demoOffBrandViolationsList" class="space-y-2"></div>
+              </div>
+            </div>
+
+            <!-- Right Column: On-Brand Agent Launch Post & Checker Fixed Output -->
+            <div class="proof-sheet space-y-3" style="background: var(--booth);">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <span class="proof-meta-kicker proof-meta-kicker--pass">2. On-Brand Agent Launch Post &amp; Checker Fix</span>
+                  <h3 class="type-section text-base">After Checker &amp; Context Binding</h3>
+                </div>
+                <span id="demoOnBrandScoreBadge" class="proof-mark-pill-pass">100 / 100 ON-BRAND</span>
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="proof-meta-kicker">A. Agent Launch Post (Generated from Exported Context)</span>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" id="hearDemoOnBrandBtn" class="btn-ink text-xs font-mono-code">🔊 Hear it</button>
+                    <button type="button" id="copyDemoOnBrandBtn" class="btn-proof text-xs font-mono-code">Copy Post</button>
+                  </div>
+                </div>
+                <pre id="demoOnBrandPostPre" class="font-mono-code text-xs">Qontext 2.0 is live with verified MCP brand tokens.
+
+Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass. Point any coding or copywriting agent at /brand.json and /skill.md to enforce Instrument Serif typography and var(--brand-obsidian-ink) surface discipline on the first pass.</pre>
+              </div>
+
+              <div class="space-y-1.5 pt-2" style="border-top: var(--border-hair);">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="proof-meta-kicker proof-meta-kicker--pass">B. Checker Auto-Fixed Draft (`fixed_content`)</span>
+                  <span id="demoFixedScoreBadge" class="status-badge status-badge-accepted">Score: 100 / 100</span>
+                </div>
+                <pre id="demoFixedPostPre" class="font-mono-code text-xs">Unleash waitlist access for qontext.
+
+We built a deterministic update to help teams ship faster. Taste is the differentiator when anyone can generate volume.</pre>
+              </div>
+
+              <div id="demoPassedChecksList" class="proof-mark-pass font-mono-code text-xs">
+                <span class="proof-mark-pill-pass mr-2">PASS</span>All measured rules and tone-of-voice judgement calls verified (0 violations).
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- GTM & PRICING HYPOTHESIS (Always visible on Landing Page) -->
+      <section id="section-pricing" class="proof-sheet space-y-4">
+        <div class="proof-sheet-divider flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span class="proof-meta-kicker proof-meta-kicker--cyan">GTM // Pricing Hypothesis</span>
+            <h2 class="type-section text-2xl mt-0.5">Pricing that scales with agent verification volume</h2>
+            <p class="text-xs mt-1" style="color: var(--graphite);">
+              Developers adopt free via local <code>skill.md</code> and MCP; design and marketing teams upgrade for hosted brand governance, CI/CD compliance gates, and Gradium voice synthesis.
+            </p>
+          </div>
+          <span class="status-badge status-badge-proposed">PLG + Usage Tiers</span>
+        </div>
+
+        <div class="proof-grid-3">
+          <!-- Tier 1: Starter -->
+          <article class="proof-sheet flex flex-col justify-between" style="background: var(--booth);">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="proof-meta-kicker">Starter // Solo Builders</span>
+                <span class="status-badge" style="background: var(--ink); color: var(--sheet);">$0 / mo</span>
+              </div>
+              <h3 class="type-section text-lg">Free Open-Spec</h3>
+              <p class="text-xs" style="color: var(--graphite);">
+                1 active Brand Home, URL onboarding, unlimited local <code>/brand.json</code> &amp; <code>/api/brand/skill.md</code> downloads, and 250 <code>/api/check</code> runs/month.
+              </p>
+            </div>
+            <div class="mt-3 pt-2 font-mono-code text-xs" style="border-top: var(--border-hair);">
+              Target: Indie founders &amp; OSS repos
+            </div>
+          </article>
+
+          <!-- Tier 2: Pro Studio -->
+          <article class="proof-sheet flex flex-col justify-between" style="background: var(--sheet);">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="proof-meta-kicker proof-meta-kicker--cyan">Studio // Product &amp; GTM Teams</span>
+                <span class="status-badge status-badge-accepted">$49 / workspace / mo</span>
+              </div>
+              <h3 class="type-section text-lg">Team MCP &amp; Voice</h3>
+              <p class="text-xs" style="color: var(--graphite);">
+                Up to 5 brand systems, hosted <code>POST /mcp</code> server for Cursor/Claude/Gemini, 10,000 <code>/api/check</code> compliance calls/mo, and Gradium Brand Voice TTS/STT.
+              </p>
+            </div>
+            <div class="mt-3 pt-2 font-mono-code text-xs" style="border-top: var(--border-hair);">
+              Target: Series A–B design &amp; growth teams
+            </div>
+          </article>
+
+          <!-- Tier 3: Enterprise -->
+          <article class="proof-sheet flex flex-col justify-between" style="background: var(--booth);">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="proof-meta-kicker proof-meta-kicker--magenta">Enterprise // Multi-Brand Governance</span>
+                <span class="status-badge status-badge-proposed">$299+ / mo</span>
+              </div>
+              <h3 class="type-section text-lg">CI/CD Brand Gate</h3>
+              <p class="text-xs" style="color: var(--graphite);">
+                Unlimited sub-brands, GitHub PR &amp; CMS webhook blockers on measured violations, custom Gradium voice clones, audit logs, and SSO/SLA.
+              </p>
+            </div>
+            <div class="mt-3 pt-2 font-mono-code text-xs" style="border-top: var(--border-hair);">
+              Target: Multi-product orgs &amp; agencies
+            </div>
+          </article>
         </div>
       </section>
     </main>
