@@ -10,17 +10,22 @@ import math
 import os
 import re
 import socket
+import sqlite3
+import ssl
 import tempfile
 import threading
 import time
 import uuid
+import xml.etree.ElementTree as StdET
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from defusedxml import ElementTree as DefusedET
 import gradium
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -129,73 +134,154 @@ _DAILY_GEMINI_LOG: list[float] = []
 _ONBOARD_URL_CACHE: dict[str, dict[str, Any]] = {}
 
 
+def _rate_limit_db_path() -> Path:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    return STATE_DIR / "rate_limits.sqlite3"
+
+
+def _init_rate_limit_db(conn: sqlite3.Connection) -> None:
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS rate_limit_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            bucket TEXT NOT NULL,
+            client_ip TEXT NOT NULL,
+            ts REAL NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_rate_limit_bucket_ip_ts ON rate_limit_events (bucket, client_ip, ts)"
+    )
+
+
+def _record_and_check_shared_rate_limit(
+    bucket: str,
+    client_ip: str,
+    limit: int,
+    window_seconds: float,
+) -> bool:
+    """
+    Atomically prune expired events, count current window events across all workers
+    via SQLite IMMEDIATE transaction, and insert a new event if under `limit`.
+    Returns True if allowed, False if limit is reached.
+    """
+    now = time.time()
+    cutoff = now - window_seconds
+    db_path = _rate_limit_db_path()
+    with RATE_LIMIT_LOCK:
+        conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)
+        try:
+            _init_rate_limit_db(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM rate_limit_events WHERE bucket = ? AND ts <= ?",
+                (bucket, cutoff),
+            )
+            row = conn.execute(
+                "SELECT COUNT(*) FROM rate_limit_events WHERE bucket = ? AND client_ip = ? AND ts > ?",
+                (bucket, client_ip, cutoff),
+            ).fetchone()
+            current_count = int(row[0]) if row else 0
+            if current_count >= limit:
+                conn.execute("COMMIT")
+                return False
+            conn.execute(
+                "INSERT INTO rate_limit_events (bucket, client_ip, ts) VALUES (?, ?, ?)",
+                (bucket, client_ip, now),
+            )
+            conn.execute("COMMIT")
+            return True
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
 def reset_rate_limits_and_cache() -> None:
-    """Clear in-memory rate limits, daily Gemini usage log, and onboarding URL cache."""
+    """Clear cross-worker SQLite rate limits, in-memory logs, daily Gemini usage log, and onboarding URL cache."""
     with RATE_LIMIT_LOCK:
         _IP_REQUEST_LOG.clear()
         _IP_VOICE_REQUEST_LOG.clear()
         _DAILY_GEMINI_LOG.clear()
         _ONBOARD_URL_CACHE.clear()
+        try:
+            db_path = _rate_limit_db_path()
+            if db_path.exists():
+                conn = sqlite3.connect(str(db_path), timeout=5.0)
+                try:
+                    _init_rate_limit_db(conn)
+                    conn.execute("DELETE FROM rate_limit_events")
+                    conn.commit()
+                finally:
+                    conn.close()
+        except Exception:
+            pass
 
 
 def _get_client_ip(request: Request | None) -> str:
     if request is None:
         return "local"
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip and cf_ip.strip():
+        return cf_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         first_ip = forwarded.split(",")[0].strip()
         if first_ip:
             return first_ip
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip and real_ip.strip():
+        return real_ip.strip()
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
 
 
 def _enforce_per_ip_rate_limit(client_ip: str) -> None:
-    """Enforce per-IP rate limit (~10 requests/minute); raise HTTP 429 on the 11th call."""
-    now = time.monotonic()
-    cutoff = now - PER_IP_WINDOW_SECONDS
-    with RATE_LIMIT_LOCK:
-        timestamps = _IP_REQUEST_LOG.get(client_ip, [])
-        timestamps = [ts for ts in timestamps if ts > cutoff]
-        if len(timestamps) >= PER_IP_LIMIT_PER_MINUTE:
-            _IP_REQUEST_LOG[client_ip] = timestamps
-            raise HTTPException(
-                status_code=429,
-                detail=f"Rate limit exceeded ({PER_IP_LIMIT_PER_MINUTE} requests per minute). Please retry shortly.",
-            )
-        timestamps.append(now)
-        _IP_REQUEST_LOG[client_ip] = timestamps
+    """Enforce per-IP rate limit (~10 requests/minute across all workers); raise HTTP 429 on the 11th call."""
+    allowed = _record_and_check_shared_rate_limit(
+        bucket="api_per_ip",
+        client_ip=client_ip,
+        limit=PER_IP_LIMIT_PER_MINUTE,
+        window_seconds=PER_IP_WINDOW_SECONDS,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded ({PER_IP_LIMIT_PER_MINUTE} requests per minute). Please retry shortly.",
+        )
 
 
 def _enforce_per_ip_voice_rate_limit(client_ip: str) -> None:
-    """Enforce per-IP voice rate limit (10 voice turns/minute); raise HTTP 429 on the 11th call."""
-    now = time.monotonic()
-    cutoff = now - PER_IP_WINDOW_SECONDS
-    with RATE_LIMIT_LOCK:
-        timestamps = _IP_VOICE_REQUEST_LOG.get(client_ip, [])
-        timestamps = [ts for ts in timestamps if ts > cutoff]
-        if len(timestamps) >= PER_IP_VOICE_LIMIT_PER_MINUTE:
-            _IP_VOICE_REQUEST_LOG[client_ip] = timestamps
-            raise HTTPException(
-                status_code=429,
-                detail=f"Voice rate limit exceeded ({PER_IP_VOICE_LIMIT_PER_MINUTE} voice turns per minute). Please retry shortly.",
-            )
-        timestamps.append(now)
-        _IP_VOICE_REQUEST_LOG[client_ip] = timestamps
+    """Enforce per-IP voice rate limit (10 voice turns/minute across all workers); raise HTTP 429 on the 11th call."""
+    allowed = _record_and_check_shared_rate_limit(
+        bucket="voice_per_ip",
+        client_ip=client_ip,
+        limit=PER_IP_VOICE_LIMIT_PER_MINUTE,
+        window_seconds=PER_IP_WINDOW_SECONDS,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Voice rate limit exceeded ({PER_IP_VOICE_LIMIT_PER_MINUTE} voice turns per minute). Please retry shortly.",
+        )
 
 
 def _try_consume_daily_gemini_quota() -> bool:
-    """Return True and record a Gemini call if under DAILY_GEMINI_CAP; False when daily cap is reached."""
-    now = time.monotonic()
-    cutoff = now - DAILY_WINDOW_SECONDS
-    with RATE_LIMIT_LOCK:
-        valid = [ts for ts in _DAILY_GEMINI_LOG if ts > cutoff]
-        _DAILY_GEMINI_LOG[:] = valid
-        if len(_DAILY_GEMINI_LOG) >= DAILY_GEMINI_CAP:
-            return False
-        _DAILY_GEMINI_LOG.append(now)
-        return True
+    """Return True and record a Gemini call if under DAILY_GEMINI_CAP across all workers; False when daily cap is reached."""
+    return _record_and_check_shared_rate_limit(
+        bucket="daily_gemini",
+        client_ip="global",
+        limit=DAILY_GEMINI_CAP,
+        window_seconds=DAILY_WINDOW_SECONDS,
+    )
 
 
 def _canonical_cache_url(normalized_url: str) -> str:
@@ -418,111 +504,382 @@ def _load_seed_presets() -> list[dict[str, Any]]:
     return data.get("presets", [])
 
 
-DANGEROUS_SVG_TAGS = (
-    "script",
-    "foreignobject",
-    "iframe",
-    "object",
-    "embed",
-    "applet",
-    "meta",
-    "link",
+SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"
+
+ALLOWED_SVG_ELEMENTS: dict[str, str] = {
+    "svg": "svg",
+    "g": "g",
+    "path": "path",
+    "rect": "rect",
+    "circle": "circle",
+    "ellipse": "ellipse",
+    "line": "line",
+    "polyline": "polyline",
+    "polygon": "polygon",
+    "text": "text",
+    "tspan": "tspan",
+    "defs": "defs",
+    "clippath": "clipPath",
+    "mask": "mask",
+    "pattern": "pattern",
+    "lineargradient": "linearGradient",
+    "radialgradient": "radialGradient",
+    "stop": "stop",
+    "symbol": "symbol",
+    "use": "use",
+    "title": "title",
+    "desc": "desc",
+    "metadata": "metadata",
+    "marker": "marker",
+    "filter": "filter",
+    "fegaussianblur": "feGaussianBlur",
+    "feoffset": "feOffset",
+    "feblend": "feBlend",
+    "fecolormatrix": "feColorMatrix",
+    "fecomponenttransfer": "feComponentTransfer",
+    "fecomposite": "feComposite",
+    "feflood": "feFlood",
+    "femerge": "feMerge",
+    "femergenode": "feMergeNode",
+    "femorphology": "feMorphology",
+    "fedropshadow": "feDropShadow",
+    "a": "a",
+    "switch": "switch",
+}
+
+ALLOWED_SVG_ATTRIBUTES: dict[str, str] = {
+    "id": "id",
+    "class": "class",
+    "style": "style",
+    "viewbox": "viewBox",
+    "preserveaspectratio": "preserveAspectRatio",
+    "width": "width",
+    "height": "height",
+    "x": "x",
+    "y": "y",
+    "x1": "x1",
+    "y1": "y1",
+    "x2": "x2",
+    "y2": "y2",
+    "cx": "cx",
+    "cy": "cy",
+    "r": "r",
+    "rx": "rx",
+    "ry": "ry",
+    "d": "d",
+    "points": "points",
+    "pathlength": "pathLength",
+    "fill": "fill",
+    "fill-opacity": "fill-opacity",
+    "fill-rule": "fill-rule",
+    "stroke": "stroke",
+    "stroke-width": "stroke-width",
+    "stroke-linecap": "stroke-linecap",
+    "stroke-linejoin": "stroke-linejoin",
+    "stroke-miterlimit": "stroke-miterlimit",
+    "stroke-dasharray": "stroke-dasharray",
+    "stroke-dashoffset": "stroke-dashoffset",
+    "stroke-opacity": "stroke-opacity",
+    "opacity": "opacity",
+    "color": "color",
+    "display": "display",
+    "visibility": "visibility",
+    "overflow": "overflow",
+    "transform": "transform",
+    "transform-origin": "transform-origin",
+    "vector-effect": "vector-effect",
+    "shape-rendering": "shape-rendering",
+    "text-rendering": "text-rendering",
+    "image-rendering": "image-rendering",
+    "color-interpolation": "color-interpolation",
+    "color-interpolation-filters": "color-interpolation-filters",
+    "clip-path": "clip-path",
+    "clip-rule": "clip-rule",
+    "mask": "mask",
+    "filter": "filter",
+    "marker-start": "marker-start",
+    "marker-mid": "marker-mid",
+    "marker-end": "marker-end",
+    "markerwidth": "markerWidth",
+    "markerheight": "markerHeight",
+    "markerunits": "markerUnits",
+    "refx": "refX",
+    "refy": "refY",
+    "orient": "orient",
+    "font-family": "font-family",
+    "font-size": "font-size",
+    "font-weight": "font-weight",
+    "font-style": "font-style",
+    "font-variant": "font-variant",
+    "font-stretch": "font-stretch",
+    "text-anchor": "text-anchor",
+    "dominant-baseline": "dominant-baseline",
+    "alignment-baseline": "alignment-baseline",
+    "baseline-shift": "baseline-shift",
+    "letter-spacing": "letter-spacing",
+    "word-spacing": "word-spacing",
+    "text-decoration": "text-decoration",
+    "dx": "dx",
+    "dy": "dy",
+    "rotate": "rotate",
+    "textlength": "textLength",
+    "lengthadjust": "lengthAdjust",
+    "gradientunits": "gradientUnits",
+    "gradienttransform": "gradientTransform",
+    "spreadmethod": "spreadMethod",
+    "fx": "fx",
+    "fy": "fy",
+    "fr": "fr",
+    "offset": "offset",
+    "stop-color": "stop-color",
+    "stop-opacity": "stop-opacity",
+    "patternunits": "patternUnits",
+    "patterncontentunits": "patternContentUnits",
+    "patterntransform": "patternTransform",
+    "clippathunits": "clipPathUnits",
+    "maskunits": "maskUnits",
+    "maskcontentunits": "maskContentUnits",
+    "filterunits": "filterUnits",
+    "primitiveunits": "primitiveUnits",
+    "stddeviation": "stdDeviation",
+    "in": "in",
+    "in2": "in2",
+    "result": "result",
+    "mode": "mode",
+    "type": "type",
+    "values": "values",
+    "operator": "operator",
+    "k1": "k1",
+    "k2": "k2",
+    "k3": "k3",
+    "k4": "k4",
+    "flood-color": "flood-color",
+    "flood-opacity": "flood-opacity",
+    "radius": "radius",
+    "href": "href",
+    "xlink:href": "xlink:href",
+    "xml:space": "xml:space",
+    "role": "role",
+    "aria-label": "aria-label",
+    "aria-hidden": "aria-hidden",
+    "focusable": "focusable",
+}
+
+FORBIDDEN_URL_SCHEMES = (
+    "javascript:",
+    "data:",
+    "vbscript:",
+    "file:",
+    "http:",
+    "https:",
+    "ftp:",
+    "blob:",
+    "//",
 )
 
 
-def sanitize_svg(raw_svg: str, fallback_svg: str | None = None) -> str:
-    """
-    Sanitize an SVG payload before saving to prevent stored XSS.
-    Strips <script>, <foreignObject> (and other active embedding tags),
-    all on* event handler attributes, and javascript:/data:/external href/src/xlink:href attributes.
-    """
-    cleaned = (raw_svg or "").strip()
-    if not cleaned:
-        return fallback_svg or _generate_brand_monogram_svg("Q", "#0B0C0E", "#F7F5F0", "#FF4F1F")
+def _strip_xml_namespace(name: str) -> tuple[str | None, str]:
+    if name.startswith("{") and "}" in name:
+        ns, local = name[1:].split("}", 1)
+        return ns, local
+    if ":" in name:
+        prefix, local = name.split(":", 1)
+        return prefix, local
+    return None, name
 
-    svg_match = re.search(r"<svg\b[^>]*>.*?</svg>", cleaned, flags=re.IGNORECASE | re.DOTALL)
-    if not svg_match:
-        svg_self = re.search(r"<svg\b[^>]*/>", cleaned, flags=re.IGNORECASE | re.DOTALL)
-        if svg_self:
-            cleaned = svg_self.group(0)
-        elif not cleaned.lower().startswith("<svg"):
-            return fallback_svg or _generate_brand_monogram_svg("Q", "#0B0C0E", "#F7F5F0", "#FF4F1F")
-    else:
-        cleaned = svg_match.group(0)
 
-    # 1. Strip dangerous paired and self-closing/unclosed tags (<script>, <foreignObject>, etc.)
-    for tag in DANGEROUS_SVG_TAGS:
-        cleaned = re.sub(
-            rf"<\s*{tag}\b[^>]*>.*?<\s*/\s*{tag}\s*>",
-            "",
-            cleaned,
-            flags=re.IGNORECASE | re.DOTALL,
-        )
-        cleaned = re.sub(
-            rf"<\s*/?\s*{tag}\b[^>]*/?>",
-            "",
-            cleaned,
-            flags=re.IGNORECASE | re.DOTALL,
-        )
+def _is_safe_local_fragment_ref(raw_value: str) -> bool:
+    unescaped = html.unescape(raw_value or "").strip()
+    normalized = re.sub(r"[\s\x00-\x1f]+", "", unescaped).lower()
+    if not normalized.startswith("#") or len(normalized) < 2:
+        return False
+    if any(bad in normalized for bad in FORBIDDEN_URL_SCHEMES):
+        return False
+    return bool(re.match(r"^#[a-zA-Z0-9_.:-]+$", unescaped))
 
-    # 2. Strip all on* event attributes (quoted or unquoted)
-    cleaned = re.sub(
-        r"""\s+on[a-zA-Z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)""",
-        "",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
 
-    # 3. Strip unsafe or external href / xlink:href / src / action / formaction attributes (allow only local #fragment refs)
-    def _clean_href_attr(match: re.Match[str]) -> str:
-        raw_val = match.group("val")
-        if (raw_val.startswith('"') and raw_val.endswith('"')) or (
-            raw_val.startswith("'") and raw_val.endswith("'")
-        ):
-            val = raw_val[1:-1]
-        else:
-            val = raw_val
-        unescaped = html.unescape(val).strip()
-        normalized = re.sub(r"[\s\x00-\x1f]+", "", unescaped).lower()
-        if normalized.startswith("#") and not any(
-            bad in normalized for bad in ("javascript:", "data:", "vbscript:", "http:", "https:", "//")
-        ):
-            return match.group(0)
-        return ""
+def _sanitize_svg_attribute_value(attr_name: str, raw_value: str) -> str | None:
+    unescaped = html.unescape(raw_value or "").strip()
+    norm_val = re.sub(r"[\s\x00-\x1f]+", "", unescaped).lower()
 
-    cleaned = re.sub(
-        r"""\s+(?:(?:xlink:)?href|src|action|formaction)\s*=\s*(?P<val>"[^"]*"|'[^']*'|[^\s"'=<>`]+)""",
-        _clean_href_attr,
-        cleaned,
-        flags=re.IGNORECASE,
-    )
+    if attr_name in {"href", "xlink:href"}:
+        if _is_safe_local_fragment_ref(unescaped):
+            return unescaped
+        return None
 
-    # 4. Strip url(...) references inside attributes/styles that point to javascript:, data:, or external URLs
+    # Reject any attribute value containing javascript:, data:, vbscript:, or expression()
+    if any(bad in norm_val for bad in ("javascript:", "data:", "vbscript:", "expression(", "@import")):
+        return None
+
+    # Sanitize url(...) references inside style or presentation attributes (allow only local #fragment refs)
     def _clean_css_url(match: re.Match[str]) -> str:
         inner = html.unescape(match.group(1)).strip().strip("\"'").strip()
-        norm_inner = re.sub(r"[\s\x00-\x1f]+", "", inner).lower()
-        if norm_inner.startswith("#"):
-            return match.group(0)
+        if _is_safe_local_fragment_ref(inner):
+            return f"url({inner})"
         return "none"
 
-    cleaned = re.sub(
-        r"url\(\s*([^)]*?)\s*\)",
-        _clean_css_url,
-        cleaned,
-        flags=re.IGNORECASE,
+    cleaned_val = re.sub(r"url\(\s*([^)]*?)\s*\)", _clean_css_url, unescaped, flags=re.IGNORECASE)
+    norm_after = re.sub(r"[\s\x00-\x1f]+", "", cleaned_val).lower()
+    if any(bad in norm_after for bad in FORBIDDEN_URL_SCHEMES):
+        return None
+
+    return cleaned_val
+
+
+def _repair_nonstandard_svg_markup(raw_svg: str) -> str:
+    """
+    Normalize non-standard HTML-style SVG markup (e.g. `<svg/onload=alert(1)>`, unquoted
+    attributes, raw `<` inside quoted attribute strings, or undeclared `xlink:` prefixes)
+    into well-formed XML so defusedxml can parse and strip disallowed attributes/elements.
+    """
+    repaired = re.sub(r"<([a-zA-Z][a-zA-Z0-9:_-]*)/(?=[a-zA-Z_:])", r"<\1 ", raw_svg)
+
+    # Escape raw '<' and '>' inside double-quoted or single-quoted attribute values (e.g. xlink:href="data:text/html,<script>...")
+    def _escape_lt_in_quotes(match: re.Match[str]) -> str:
+        eq_prefix = match.group(1)
+        quote_char = match.group(2)
+        inner = match.group(3)
+        safe_inner = inner.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return f"{eq_prefix}{quote_char}{safe_inner}{quote_char}"
+
+    repaired = re.sub(r"""(=\s*)(")([^"]*<[^"]*)(")""", _escape_lt_in_quotes, repaired)
+    repaired = re.sub(r"""(=\s*)(')([^']*<[^']*)(')""", _escape_lt_in_quotes, repaired)
+
+    # Quote any unquoted attribute values so XML parsing succeeds and the allowlist walker strips them
+    def _quote_unquoted_attr(match: re.Match[str]) -> str:
+        prefix = match.group(1)
+        val = match.group(2)
+        if val.endswith("/"):
+            return f'{prefix}"{html.escape(val[:-1], quote=True)}"/'
+        return f'{prefix}"{html.escape(val, quote=True)}"'
+
+    repaired = re.sub(
+        r"""(\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*\s*=\s*)([^\s"'=<>`]+)(?=\s|/?>)""",
+        _quote_unquoted_attr,
+        repaired,
     )
 
-    # Ensure xmlns is present for standalone <img src="data:image/svg+xml,..."> rendering
-    if "xmlns=" not in cleaned.lower():
-        cleaned = re.sub(
-            r"^<svg\b",
-            '<svg xmlns="http://www.w3.org/2000/svg"',
-            cleaned,
+    if "xlink:" in repaired and "xmlns:xlink" not in repaired:
+        repaired = re.sub(
+            r"^<\s*svg\b",
+            f'<svg xmlns:xlink="{XLINK_NAMESPACE}"',
+            repaired,
             count=1,
             flags=re.IGNORECASE,
         )
 
-    return cleaned
+    return repaired
+
+
+def _rebuild_allowed_svg_node(src_node: StdET.Element, is_root: bool = False) -> StdET.Element | None:
+    ns, local_raw = _strip_xml_namespace(src_node.tag)
+    local_lower = local_raw.lower()
+
+    if ns and ns not in {SVG_NAMESPACE, "svg", ""}:
+        return None
+    if (
+        local_lower in {"script", "foreignobject", "set", "style", "iframe", "object", "embed", "image", "feimage"}
+        or local_lower.startswith("animate")
+        or local_lower.startswith("on")
+    ):
+        return None
+
+    canonical_tag = ALLOWED_SVG_ELEMENTS.get(local_lower)
+    if not canonical_tag:
+        return None
+    if is_root and canonical_tag != "svg":
+        return None
+
+    clean_attrs: dict[str, str] = {}
+    if is_root:
+        clean_attrs["xmlns"] = SVG_NAMESPACE
+
+    for raw_k, raw_v in src_node.attrib.items():
+        attr_ns, attr_local = _strip_xml_namespace(raw_k)
+        attr_local_lower = attr_local.lower()
+
+        if attr_local_lower in {"xmlns", "xlink"} or raw_k.lower().startswith("xmlns"):
+            continue
+        if attr_local_lower.startswith("on"):
+            continue
+
+        if attr_ns in {XLINK_NAMESPACE, "xlink"} and attr_local_lower == "href":
+            lookup_key = "xlink:href"
+            out_key = "href"
+        elif attr_ns and attr_ns not in {SVG_NAMESPACE, "xml", ""}:
+            continue
+        elif attr_ns == "xml" and attr_local_lower == "space":
+            lookup_key = "xml:space"
+            out_key = "xml:space"
+        else:
+            lookup_key = attr_local_lower
+            out_key = ALLOWED_SVG_ATTRIBUTES.get(lookup_key, "")
+
+        if lookup_key not in ALLOWED_SVG_ATTRIBUTES or not out_key:
+            continue
+
+        safe_val = _sanitize_svg_attribute_value(out_key, str(raw_v))
+        if safe_val is None:
+            continue
+        clean_attrs[out_key] = safe_val
+
+    dst_node = StdET.Element(canonical_tag, clean_attrs)
+    if src_node.text and canonical_tag in {"text", "tspan", "title", "desc"}:
+        dst_node.text = src_node.text
+
+    for child in list(src_node):
+        clean_child = _rebuild_allowed_svg_node(child, is_root=False)
+        if clean_child is not None:
+            dst_node.append(clean_child)
+            if child.tail and canonical_tag in {"text", "tspan"}:
+                clean_child.tail = child.tail
+
+    return dst_node
+
+
+def sanitize_svg(raw_svg: str, fallback_svg: str | None = None) -> str:
+    """
+    Sanitize an SVG payload using defusedxml and an strict element/attribute allowlist.
+    Allows only safe vector elements and attributes; drops every on* attribute,
+    <set>, <animate*>, <foreignObject>, <script>, external hrefs, and javascript:/data: URLs.
+    """
+    default_fallback = fallback_svg or _generate_brand_monogram_svg("Q", "#0B0C0E", "#F7F5F0", "#FF4F1F")
+    cleaned = (raw_svg or "").strip()
+    if not cleaned:
+        return default_fallback
+
+    svg_match = re.search(r"<svg[\s/>].*?</svg>", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    if not svg_match:
+        svg_self = re.search(r"<svg[\s/>][^>]*/>", cleaned, flags=re.IGNORECASE | re.DOTALL)
+        if svg_self:
+            cleaned = svg_self.group(0)
+        else:
+            return default_fallback
+    else:
+        cleaned = svg_match.group(0)
+
+    root: StdET.Element | None = None
+    for candidate in (cleaned, _repair_nonstandard_svg_markup(cleaned)):
+        try:
+            root = DefusedET.fromstring(
+                candidate,
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            )
+            break
+        except Exception:
+            continue
+
+    if root is None:
+        return default_fallback
+
+    clean_root = _rebuild_allowed_svg_node(root, is_root=True)
+    if clean_root is None:
+        return default_fallback
+
+    return StdET.tostring(clean_root, encoding="unicode", method="xml")
 
 
 def _ensure_brand_sections(state: dict[str, Any]) -> dict[str, Any]:
@@ -629,12 +986,18 @@ def _default_brand_state() -> dict[str, Any]:
 
 
 def _is_legacy_loopback_brand_state(data: dict[str, Any]) -> bool:
-    """Return True if persisted state was synthesized from a loopback/private test target (e.g. '127' / 127.0.0.1)."""
+    """Return True if persisted state or staged proposal was synthesized from a non-global/internal IP (e.g. 127.0.0.1 or 100.64.0.1)."""
     brand_id = str(data.get("id") or "").strip().lower()
     company_name = str(data.get("company_name") or "").strip().lower()
     raw_url = str(data.get("url") or "").strip()
 
-    if brand_id in {"127", "127-0-0-1", "localhost"} or company_name in {"127", "127.0.0.1", "localhost"}:
+    if brand_id in {"127", "127-0-0-1", "localhost", "100", "100-64-0-1"} or company_name in {
+        "127",
+        "127.0.0.1",
+        "localhost",
+        "100",
+        "100.64.0.1",
+    }:
         return True
 
     if raw_url:
@@ -644,6 +1007,21 @@ def _is_legacy_loopback_brand_state(data: dict[str, Any]) -> bool:
                 _validate_public_hostname(parsed.hostname, resolve_dns=False)
         except ValueError:
             return True
+
+    staged_meta = data.get("staged_proposal_meta")
+    if isinstance(staged_meta, dict):
+        staged_company = str(staged_meta.get("company_name") or "").strip().lower()
+        staged_url = str(staged_meta.get("url") or "").strip()
+        if staged_company in {"127", "127.0.0.1", "localhost", "100", "100.64.0.1"}:
+            return True
+        if staged_url:
+            try:
+                parsed_staged = urlparse(staged_url if "://" in staged_url else f"https://{staged_url}")
+                if parsed_staged.hostname:
+                    _validate_public_hostname(parsed_staged.hostname, resolve_dns=False)
+            except ValueError:
+                return True
+
     return False
 
 
@@ -667,11 +1045,16 @@ def load_brand_state() -> dict[str, Any]:
                     detail="Corrupted brand state file; expected JSON object",
                 )
             if _is_legacy_loopback_brand_state(data):
-                logger.info("Reseeding Qontext brand preset over legacy loopback brand state in %s", STATE_FILE)
+                logger.info("Reseeding Qontext brand preset over legacy/non-global IP brand state in %s", STATE_FILE)
                 state = _default_brand_state()
                 save_brand_state(state)
                 return state
-            return _ensure_brand_sections(data)
+            raw_logos_before = [str(item.get("svg") or "") for item in data.get("logos", []) if isinstance(item, dict)]
+            ensured = _ensure_brand_sections(data)
+            raw_logos_after = [str(item.get("svg") or "") for item in ensured.get("logos", []) if isinstance(item, dict)]
+            if raw_logos_before != raw_logos_after:
+                save_brand_state(ensured)
+            return ensured
         state = _default_brand_state()
         save_brand_state(state)
         return state
@@ -717,7 +1100,8 @@ def _validate_ip_address(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, 
     if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
         _validate_ip_address(ip_obj.ipv4_mapped, label)
     if (
-        ip_obj.is_loopback
+        not ip_obj.is_global
+        or ip_obj.is_loopback
         or ip_obj.is_private
         or ip_obj.is_link_local
         or ip_obj.is_reserved
@@ -725,11 +1109,11 @@ def _validate_ip_address(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, 
         or ip_obj.is_unspecified
     ):
         raise ValueError(
-            f"{label} resolves to a restricted internal, loopback, link-local, or reserved IP address ({ip_obj})"
+            f"{label} resolves to a non-global, internal, CGNAT, loopback, link-local, or reserved IP address ({ip_obj})"
         )
 
 
-def _validate_public_hostname(hostname: str, resolve_dns: bool = False) -> None:
+def _validate_public_hostname(hostname: str, resolve_dns: bool = False) -> list[str]:
     host = hostname.strip().lower().rstrip(".")
     if not host:
         raise ValueError("Please enter a valid website URL (e.g. https://stripe.com)")
@@ -750,20 +1134,21 @@ def _validate_public_hostname(hostname: str, resolve_dns: bool = False) -> None:
 
     if ip_obj is not None:
         _validate_ip_address(ip_obj, f"Host '{hostname}'")
-        return
+        return [str(ip_obj)]
 
     # Catch numeric / shorthand IPv4 notations (e.g. 127.1, 0x7f000001, octal)
     try:
         packed = socket.inet_aton(host)
         ip_v4 = ipaddress.IPv4Address(packed)
         _validate_ip_address(ip_v4, f"Host '{hostname}'")
-        return
+        return [str(ip_v4)]
     except OSError:
         pass
 
     if "." not in host:
         raise ValueError("Please enter a valid public website URL (e.g. https://stripe.com)")
 
+    resolved_ips: list[str] = []
     if resolve_dns:
         try:
             addr_infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
@@ -781,9 +1166,16 @@ def _validate_public_hostname(hostname: str, resolve_dns: bool = False) -> None:
             except ValueError as exc:
                 raise ValueError(f"Invalid IP resolved for '{hostname}'") from exc
             _validate_ip_address(resolved_ip, f"Host '{hostname}'")
+            norm_ip = str(resolved_ip)
+            if norm_ip not in resolved_ips:
+                resolved_ips.append(norm_ip)
+        if not resolved_ips:
+            raise ValueError(f"Could not resolve hostname '{hostname}'")
+
+    return resolved_ips
 
 
-def normalize_url(raw_url: str, resolve_dns: bool = False) -> str:
+def _normalize_and_resolve_url(raw_url: str, resolve_dns: bool = False) -> tuple[str, list[str]]:
     cleaned = raw_url.strip()
     if not cleaned:
         raise ValueError("URL cannot be empty")
@@ -805,7 +1197,12 @@ def normalize_url(raw_url: str, resolve_dns: bool = False) -> str:
     if not parsed.netloc or not parsed.hostname:
         raise ValueError("Please enter a valid website URL (e.g. https://stripe.com)")
 
-    _validate_public_hostname(parsed.hostname, resolve_dns=resolve_dns)
+    resolved_ips = _validate_public_hostname(parsed.hostname, resolve_dns=resolve_dns)
+    return cleaned, resolved_ips
+
+
+def normalize_url(raw_url: str, resolve_dns: bool = False) -> str:
+    cleaned, _ = _normalize_and_resolve_url(raw_url, resolve_dns=resolve_dns)
     return cleaned
 
 
@@ -970,17 +1367,98 @@ def extract_signals_from_html(raw_html: str, url: str) -> dict[str, Any]:
 MAX_REDIRECT_HOPS = 5
 
 
-def fetch_website_signals(url: str, allow_network: bool = True) -> dict[str, Any]:
+class _PinnedIPSyncBackend:
+    """
+    Network backend wrapper for httpcore/httpx that pins outbound TCP connections
+    for validated hostnames directly to the pre-resolved, SSRF-checked IP address.
+    Guarantees zero second DNS resolution (preventing TOCTOU DNS rebinding) while
+    preserving the original hostname in the URL for TLS SNI, certificate verification,
+    and HTTP Host headers.
+    """
+
+    def __init__(self, base_backend: Any, pinned_hosts: dict[str, list[str]]) -> None:
+        self._base = base_backend
+        self._pinned_hosts = pinned_hosts
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> Any:
+        norm_host = (host or "").strip().lower().rstrip(".")
+        pinned_ips = self._pinned_hosts.get(norm_host)
+        if not pinned_ips:
+            # Never permit an unpinned hostname to trigger an implicit DNS lookup
+            raise ValueError(f"Unpinned hostname '{host}' blocked from performing secondary DNS resolution")
+        last_exc: Exception | None = None
+        for ip_str in pinned_ips:
+            ip_obj = ipaddress.ip_address(ip_str)
+            _validate_ip_address(ip_obj, f"Pinned host '{host}'")
+            try:
+                return self._base.connect_tcp(
+                    ip_str,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except Exception as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise ValueError(f"Could not connect to any pinned IP for '{host}'")
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> Any:
+        return self._base.connect_unix_socket(path, timeout=timeout, socket_options=socket_options)
+
+    def sleep(self, seconds: float) -> None:
+        self._base.sleep(seconds)
+
+
+def _create_pinned_http_transport(pinned_hosts: dict[str, list[str]]) -> httpx.HTTPTransport:
+    transport = httpx.HTTPTransport( retries=0)
+    pool = getattr(transport, "_pool", None)
+    if pool is not None and hasattr(pool, "_network_backend"):
+        pool._network_backend = _PinnedIPSyncBackend(pool._network_backend, pinned_hosts)
+    return transport
+
+
+def fetch_website_signals(
+    url: str,
+    allow_network: bool = True,
+    pre_resolved_ips: list[str] | None = None,
+) -> dict[str, Any]:
     if not allow_network:
         return {"url": url, "fetched": False}
 
-    current_url = normalize_url(url, resolve_dns=True)
+    if pre_resolved_ips:
+        current_url = normalize_url(url, resolve_dns=False)
+        resolved_ips = list(pre_resolved_ips)
+        for ip_str in resolved_ips:
+            _validate_ip_address(ipaddress.ip_address(ip_str), f"Host '{url}'")
+    else:
+        current_url, resolved_ips = _normalize_and_resolve_url(url, resolve_dns=True)
+
+    pinned_hosts: dict[str, list[str]] = {}
+    initial_host = (urlparse(current_url).hostname or "").strip().lower().rstrip(".")
+    if initial_host and resolved_ips:
+        pinned_hosts[initial_host] = resolved_ips
+
     headers = {
         "User-Agent": "QontextBrandAgent/1.0 (+https://qontext.ai)",
         "Accept": "text/html,application/xhtml+xml",
     }
+    transport = _create_pinned_http_transport(pinned_hosts)
     try:
-        with httpx.Client(timeout=4.0, follow_redirects=False) as client:
+        with httpx.Client(timeout=4.0, follow_redirects=False, transport=transport) as client:
             for _ in range(MAX_REDIRECT_HOPS + 1):
                 resp = client.get(current_url, headers=headers)
                 if resp.status_code in {301, 302, 303, 307, 308}:
@@ -988,11 +1466,18 @@ def fetch_website_signals(url: str, allow_network: bool = True) -> dict[str, Any
                     if not location:
                         return {"url": url, "fetched": False}
                     next_url = urljoin(current_url, location)
-                    current_url = normalize_url(next_url, resolve_dns=True)
+                    current_url, hop_ips = _normalize_and_resolve_url(next_url, resolve_dns=True)
+                    hop_host = (urlparse(current_url).hostname or "").strip().lower().rstrip(".")
+                    if hop_host and hop_ips:
+                        pinned_hosts[hop_host] = hop_ips
                     continue
                 if resp.status_code < 400 and getattr(resp, "text", ""):
                     signals = extract_signals_from_html(resp.text[:80000], current_url)
                     signals["fetched"] = True
+                    signals["pinned_ip"] = pinned_hosts.get(
+                        (urlparse(current_url).hostname or "").strip().lower().rstrip("."),
+                        [None],
+                    )[0]
                     return signals
                 break
             else:
@@ -1929,6 +2414,7 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
 def _iter_onboarding_pipeline(
     req: OnboardRequest,
     normalized_url: str,
+    pre_resolved_ips: list[str] | None = None,
 ) -> Any:
     """
     Generator executing the URL onboarding pipeline and yielding progressive step events
@@ -2003,7 +2489,11 @@ def _iter_onboarding_pipeline(
         )
     else:
         try:
-            signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
+            signals = fetch_website_signals(
+                normalized_url,
+                allow_network=req.fetch_live,
+                pre_resolved_ips=pre_resolved_ips,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2137,14 +2627,14 @@ def _iter_onboarding_pipeline(
 @app.post("/api/onboard/url")
 def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
     try:
-        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
+        normalized_url, resolved_ips = _normalize_and_resolve_url(req.url, resolve_dns=req.fetch_live)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     _enforce_per_ip_rate_limit(_get_client_ip(request))
 
     final_result: dict[str, Any] | None = None
-    for event in _iter_onboarding_pipeline(req, normalized_url):
+    for event in _iter_onboarding_pipeline(req, normalized_url, pre_resolved_ips=resolved_ips):
         if event.get("event") == "complete":
             final_result = event["data"]
     if final_result is None:
@@ -2163,7 +2653,7 @@ def onboard_from_url_stream(req: OnboardRequest, request: Request) -> Response:
     5. Done (+ final complete payload)
     """
     try:
-        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
+        normalized_url, resolved_ips = _normalize_and_resolve_url(req.url, resolve_dns=req.fetch_live)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2173,7 +2663,7 @@ def onboard_from_url_stream(req: OnboardRequest, request: Request) -> Response:
 
     def _event_stream() -> Any:
         try:
-            for evt in _iter_onboarding_pipeline(req, normalized_url):
+            for evt in _iter_onboarding_pipeline(req, normalized_url, pre_resolved_ips=resolved_ips):
                 yield f"data: {json.dumps(evt)}\n\n"
         except HTTPException as exc:
             err_evt = {"event": "error", "status_code": exc.status_code, "detail": str(exc.detail)}
@@ -3532,14 +4022,14 @@ async def handle_mcp_jsonrpc(request: Request) -> Response:
             )
         responses = []
         for item in payload:
-            res = _handle_single_mcp_message(item, request)
+            res = await run_in_threadpool(_handle_single_mcp_message, item, request)
             if res is not None:
                 responses.append(res)
         if not responses:
             return Response(status_code=202)
         return JSONResponse(status_code=200, content=responses)
 
-    res = _handle_single_mcp_message(payload, request)
+    res = await run_in_threadpool(_handle_single_mcp_message, payload, request)
     if res is None:
         return Response(status_code=202)
     return JSONResponse(status_code=200, content=res)
@@ -4466,14 +4956,18 @@ def calculate_brand_drift_score(req: DriftScoreRequest, request: Request) -> dic
     'Fix it' into onboarding. Works with or without a Gemini API key.
     """
     try:
-        normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
+        normalized_url, resolved_ips = _normalize_and_resolve_url(req.url, resolve_dns=req.fetch_live)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     _enforce_per_ip_rate_limit(_get_client_ip(request))
 
     try:
-        signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
+        signals = fetch_website_signals(
+            normalized_url,
+            allow_network=req.fetch_live,
+            pre_resolved_ips=resolved_ips,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -4858,11 +5352,12 @@ async def process_spoken_draft(
         else:
             transcript = fallback_text
 
-    check_result = evaluate_brand_compliance(
-        state=state,
-        content=transcript,
-        format_hint="copy",
-        context=context or "Spoken pitch draft",
+    check_result = await run_in_threadpool(
+        evaluate_brand_compliance,
+        state,
+        transcript,
+        "copy",
+        context or "Spoken pitch draft",
     )
     reply_text = _build_voice_reply_text(check_result)
 
@@ -4891,6 +5386,7 @@ async def process_spoken_draft(
     }
 
 
+@app.get("/export")
 @app.get("/api/brand/export")
 def export_brand_context() -> dict[str, Any]:
     with STATE_LOCK:

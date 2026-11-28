@@ -2951,3 +2951,317 @@ def test_qontext_16_brand_drift_ssrf_safety_live_fetch_and_mocked_gemini(
     assert len(g_data["deviations"]) == 5
     assert g_data["signals"]["fetched"] is True
     assert "#123456" in g_data["signals"]["detected_hex_colors"]
+
+
+def test_qontext_21_svg_allowlist_parser_blocks_slash_onload_set_animate_and_resanitizes_on_load(
+    client: TestClient, isolated_state_file: Path
+) -> None:
+    """
+    Regression test for QONTEXT-21 (Item 1):
+    - <svg/onload=alert(1)> and <set attributeName="href" to="javascript:alert(2)"/> and <animate*>
+      must be stripped by the defusedxml allowlist parser.
+    - Stored logos on disk are re-sanitized on load and served clean across
+      /brand.json, /export (/api/brand/export), /skill.md, and POST /mcp.
+    """
+    bypass_svg = (
+        '<svg/onload=alert(1) viewBox="0 0 64 64">'
+        '<a href="#safe-anchor">'
+        '<set attributeName="href" to="javascript:alert(2)"/>'
+        '<animate attributeName="xlink:href" values="javascript:alert(3)" />'
+        '<animateTransform attributeName="transform" type="rotate" />'
+        '<animateMotion path="M 0 0 L 10 10" />'
+        '<rect x="8" y="8" width="48" height="48" fill="#0B0C0E" onbegin="alert(4)"/>'
+        "</a>"
+        '<foreignObject><div onload="alert(5)">bad</div></foreignObject>'
+        '<script>alert(6)</script>'
+        "</svg>"
+    )
+
+    post_resp = client.post(
+        "/api/brand/logos",
+        json={
+            "name": "Bypass Probe Mark",
+            "variant": "Security Probe",
+            "svg": bypass_svg,
+            "background": "#F7F5F0",
+            "clearspace": "16px",
+            "status": "accepted",
+        },
+    )
+    assert post_resp.status_code == 200
+    cleaned_svg = post_resp.json()["item"]["svg"]
+    lower_cleaned = cleaned_svg.lower()
+
+    assert "<rect" in lower_cleaned
+    assert 'fill="#0b0c0e"' in lower_cleaned
+    assert "onload" not in lower_cleaned
+    assert "onbegin" not in lower_cleaned
+    assert "<set" not in lower_cleaned
+    assert "<animate" not in lower_cleaned
+    assert "attributename" not in lower_cleaned
+    assert "javascript:" not in lower_cleaned
+    assert "foreignobject" not in lower_cleaned
+    assert "<script" not in lower_cleaned
+
+    # Simulate pre-existing poisoned SVG stored directly in brand_state.json on disk
+    state_on_disk = json.loads(isolated_state_file.read_text(encoding="utf-8"))
+    state_on_disk["logos"][0]["svg"] = (
+        '<svg/onload=alert(1) viewBox="0 0 64 64">'
+        '<set attributeName="href" to="javascript:alert(2)"/>'
+        '<circle cx="32" cy="32" r="16" fill="#FF4F1F"/>'
+        "</svg>"
+    )
+    isolated_state_file.write_text(json.dumps(state_on_disk), encoding="utf-8")
+
+    # Verify re-sanitization on load across /brand.json, /export, /api/brand/export, /skill.md, and POST /mcp
+    brand_json_resp = client.get("/brand.json")
+    assert brand_json_resp.status_code == 200
+    export_resp = client.get("/export")
+    assert export_resp.status_code == 200
+    api_export_resp = client.get("/api/brand/export")
+    assert api_export_resp.status_code == 200
+    skill_resp = client.get("/skill.md")
+    assert skill_resp.status_code == 200
+    mcp_resp = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {"name": "get_brand_context", "arguments": {}},
+        },
+    )
+    assert mcp_resp.status_code == 200
+
+    for text_payload in (
+        brand_json_resp.text,
+        export_resp.text,
+        api_export_resp.text,
+        skill_resp.text,
+        mcp_resp.text,
+        isolated_state_file.read_text(encoding="utf-8"),
+    ):
+        low = text_payload.lower()
+        assert "onload" not in low
+        assert "<set" not in low
+        assert "javascript:alert" not in low
+
+
+def test_qontext_21_ssrf_cgnat_non_global_blocked_dns_pinned_and_100_64_state_reseeded(
+    client: TestClient, isolated_state_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Regression test for QONTEXT-21 (Item 2):
+    - CGNAT (100.64.0.0/10, e.g. http://100.64.0.1/) and any non-global IP (!ip.is_global)
+      are rejected with HTTP 422 (both directly and after redirects).
+    - Outbound fetch connects to the checked/pinned IP with zero second DNS resolution
+      (preventing DNS rebinding).
+    - Persisted state with a staged 100.64.0.1 proposal is automatically reseeded to clean Qontext demo state.
+    """
+    # 1. Direct CGNAT & non-global IP probes are rejected with 422 before any network call
+    for non_global_url in (
+        "http://100.64.0.1/",
+        "https://100.64.0.1/",
+        "http://100.127.255.254/",
+        "http://192.0.2.1/",      # TEST-NET-1 (not is_global)
+        "http://198.18.0.1/",     # Benchmarking 198.18.0.0/15 (not is_global)
+        "http://198.51.100.1/",   # TEST-NET-2 (not is_global)
+        "http://203.0.113.1/",    # TEST-NET-3 (not is_global)
+        "http://[fc00::1]/",      # Unique local IPv6
+        "http://[fe80::1]/",      # Link-local IPv6
+    ):
+        r_onboard = client.post("/api/onboard/url", json={"url": non_global_url, "fetch_live": False})
+        assert r_onboard.status_code == 422, f"Expected 422 for {non_global_url}, got {r_onboard.status_code}"
+        r_drift = client.post("/api/drift/score", json={"url": non_global_url, "fetch_live": False})
+        assert r_drift.status_code == 422, f"Expected 422 for {non_global_url} on drift, got {r_drift.status_code}"
+
+    # 2. Redirect to CGNAT 100.64.0.1 is rejected with 422
+    monkeypatch.setattr(
+        main_module.socket,
+        "getaddrinfo",
+        lambda host, port, proto=0: [
+            (main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        ],
+    )
+
+    class CgnatRedirectResp:
+        status_code = 302
+        headers = {"location": "http://100.64.0.1/internal"}
+        text = ""
+
+    monkeypatch.setattr(main_module.httpx.Client, "get", lambda self, url, **kw: CgnatRedirectResp())
+    redir_resp = client.post("/api/onboard/url", json={"url": "https://public.example.com", "fetch_live": True})
+    assert redir_resp.status_code == 422
+
+    # 3. DNS rebinding protection: getaddrinfo is called ONLY ONCE and connect_tcp receives the pinned IP
+    monkeypatch.undo()
+    dns_lookup_calls: list[str] = []
+    connected_hosts: list[tuple[str, int]] = []
+
+    def rebinding_getaddrinfo(host: str, port: Any, proto: int = 0) -> list[Any]:
+        dns_lookup_calls.append(host)
+        if len(dns_lookup_calls) == 1:
+            return [(main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        # If a second DNS resolution ever happened, it would rebind to 100.64.0.1 / 127.0.0.1
+        return [(main_module.socket.AF_INET, main_module.socket.SOCK_STREAM, 6, "", ("100.64.0.1", 0))]
+
+    monkeypatch.setattr(main_module.socket, "getaddrinfo", rebinding_getaddrinfo)
+
+    def fake_base_connect_tcp(
+        self: Any,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> Any:
+        connected_hosts.append((host, port))
+        raise OSError("Simulated network completion after verifying pinned IP")
+
+    import httpcore
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_base_connect_tcp)
+
+    signals = main_module.fetch_website_signals("http://rebind-test.example.com", allow_network=True)
+    assert signals["fetched"] is False
+    # DNS was resolved strictly once, and the TCP socket connected directly to the pinned IP '93.184.216.34'
+    assert dns_lookup_calls == ["rebind-test.example.com"]
+    assert connected_hosts == [("93.184.216.34", 80)]
+
+    # 4. Staged 100.64.0.1 proposal in state file is automatically removed and reseeded on load
+    polluted_state = main_module._default_brand_state()
+    polluted_state["staged_proposal_meta"] = {
+        "company_name": "100",
+        "url": "http://100.64.0.1/",
+        "tagline": "Modern product experience and design system for 100.",
+        "summary": "Synthesized from 100.64.0.1",
+        "source": "heuristic",
+    }
+    isolated_state_file.write_text(json.dumps(polluted_state), encoding="utf-8")
+
+    clean_resp = client.get("/api/brand")
+    assert clean_resp.status_code == 200
+    clean_brand = clean_resp.json()["brand"]
+    assert clean_brand["id"] == "qontext-ai"
+    assert clean_brand["company_name"] == "Qontext"
+    assert clean_brand.get("staged_proposal_meta") is None
+    assert "100.64.0.1" not in json.dumps(clean_brand)
+
+
+def test_qontext_21_rate_limit_cf_connecting_ip_cross_worker_and_threadpool_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Regression test for QONTEXT-21 (Item 3):
+    - Rate limiter keys on CF-Connecting-IP (taking precedence over X-Forwarded-For / proxy IP)
+      and shares state across workers via SQLite so 11 /api/check calls in a minute return 429 on the 11th.
+    - Gemini calls in POST /mcp and POST /api/voice run via run_in_threadpool so they don't block the event loop.
+    """
+    main_module.reset_rate_limits_and_cache()
+
+    # 1. 10 calls to /api/check with the same CF-Connecting-IP (even with rotating proxy X-Forwarded-For) return 200;
+    #    the 11th call returns 429.
+    for i in range(10):
+        r = client.post(
+            "/api/check",
+            json={"content": "Taste codified for every agent you run."},
+            headers={
+                "CF-Connecting-IP": "198.51.100.77",
+                "X-Forwarded-For": f"172.70.0.{i + 1}",
+            },
+        )
+        assert r.status_code == 200, f"Expected 200 on call {i + 1}, got {r.status_code}"
+
+    # Clear in-memory dict to simulate a different uvicorn worker process reading shared SQLite state
+    main_module._IP_REQUEST_LOG.clear()
+
+    r_11 = client.post(
+        "/api/check",
+        json={"content": "Taste codified for every agent you run."},
+        headers={
+            "CF-Connecting-IP": "198.51.100.77",
+            "X-Forwarded-For": "172.70.0.99",
+        },
+    )
+    assert r_11.status_code == 429
+
+    # A different CF-Connecting-IP has its own rate limit bucket
+    r_other = client.post(
+        "/api/check",
+        json={"content": "Taste codified for every agent you run."},
+        headers={
+            "CF-Connecting-IP": "198.51.100.88",
+            "X-Forwarded-For": "172.70.0.99",
+        },
+    )
+    assert r_other.status_code == 200
+
+    # 2. Verify /mcp and /api/voice delegate compliance/Gemini work through run_in_threadpool
+    main_module.reset_rate_limits_and_cache()
+    threadpool_funcs: list[str] = []
+    orig_run_in_threadpool = main_module.run_in_threadpool
+
+    async def tracking_run_in_threadpool(func: Any, *args: Any, **kwargs: Any) -> Any:
+        threadpool_funcs.append(getattr(func, "__name__", str(func)))
+        return await orig_run_in_threadpool(func, *args, **kwargs)
+
+    monkeypatch.setattr(main_module, "run_in_threadpool", tracking_run_in_threadpool)
+
+    mcp_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "check_output",
+                "arguments": {"content": "Taste codified for every agent you run."},
+            },
+        },
+    )
+    assert mcp_res.status_code == 200
+    assert "_handle_single_mcp_message" in threadpool_funcs
+
+    threadpool_funcs.clear()
+    voice_res = client.post(
+        "/api/voice",
+        files={"audio": ("draft.wav", b"RIFF1234WAVE", "audio/wav")},
+        data={"transcript_fallback": "Taste codified for every agent you run."},
+    )
+    assert voice_res.status_code == 200
+    assert "evaluate_brand_compliance" in threadpool_funcs
+
+
+def test_static_js_syntax_check_with_node() -> None:
+    """
+    Run `node --experimental-default-type=module --check` (or `node --check`) on every .js file
+    in app/static to guarantee valid JavaScript syntax before shipping.
+    """
+    import shutil
+    import subprocess
+
+    node_bin = shutil.which("node")
+    if not node_bin and Path("/opt/node22/bin/node").is_file():
+        node_bin = "/opt/node22/bin/node"
+    if not node_bin:
+        pytest.skip("node binary not available on system")
+
+    static_dir = Path(main_module.STATIC_DIR)
+    js_files = sorted(static_dir.rglob("*.js"))
+    assert len(js_files) >= 1, "Expected at least one .js file in app/static"
+
+    for js_file in js_files:
+        proc = subprocess.run(
+            [node_bin, "--experimental-default-type=module", "--check", str(js_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 and "bad option" in (proc.stderr or "").lower():
+            proc = subprocess.run(
+                [node_bin, "--check", str(js_file)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        assert proc.returncode == 0, f"JavaScript syntax check failed for {js_file.name}:\n{proc.stderr}"
