@@ -621,6 +621,25 @@ def _default_brand_state() -> dict[str, Any]:
     }
 
 
+def _is_legacy_loopback_brand_state(data: dict[str, Any]) -> bool:
+    """Return True if persisted state was synthesized from a loopback/private test target (e.g. '127' / 127.0.0.1)."""
+    brand_id = str(data.get("id") or "").strip().lower()
+    company_name = str(data.get("company_name") or "").strip().lower()
+    raw_url = str(data.get("url") or "").strip()
+
+    if brand_id in {"127", "127-0-0-1", "localhost"} or company_name in {"127", "127.0.0.1", "localhost"}:
+        return True
+
+    if raw_url:
+        try:
+            parsed = urlparse(raw_url if "://" in raw_url else f"https://{raw_url}")
+            if parsed.hostname:
+                _validate_public_hostname(parsed.hostname, resolve_dns=False)
+        except ValueError:
+            return True
+    return False
+
+
 def load_brand_state() -> dict[str, Any]:
     with STATE_LOCK:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -640,6 +659,11 @@ def load_brand_state() -> dict[str, Any]:
                     status_code=500,
                     detail="Corrupted brand state file; expected JSON object",
                 )
+            if _is_legacy_loopback_brand_state(data):
+                logger.info("Reseeding Qontext brand preset over legacy loopback brand state in %s", STATE_FILE)
+                state = _default_brand_state()
+                save_brand_state(state)
+                return state
             return _ensure_brand_sections(data)
         state = _default_brand_state()
         save_brand_state(state)
@@ -4063,6 +4087,10 @@ def _find_section_and_item(
     raise HTTPException(status_code=404, detail=f"Item '{item_id}' not found in section '{section}'")
 
 
+# Dynamic `/api/brand/{section}` routes MUST remain registered after all fixed `/api/brand/*`
+# routes (`/api/brand/reset`, `/api/brand/meta`, `/api/brand/guidance/enhance`,
+# `/api/brand/accept-all`, `/api/brand/skill.md`, `/api/brand/export`) so fixed paths
+# like `POST /api/brand/accept-all` are never captured by `{section}`.
 @app.patch("/api/brand/{section}/{item_id}")
 def update_section_item(section: str, item_id: str, req: ItemUpdateRequest) -> dict[str, Any]:
     with STATE_LOCK:

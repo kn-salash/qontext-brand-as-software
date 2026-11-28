@@ -407,8 +407,57 @@
     `;
   }
 
+  function syncPresetSelectWithBrand(brand) {
+    const presetSelect = document.getElementById("presetSelect");
+    if (!presetSelect || !brand) return;
+
+    const brandId = String(brand.id || "").trim();
+    const companyLower = String(brand.company_name || "").trim().toLowerCase();
+    const urlLower = String(brand.url || "").trim().toLowerCase();
+
+    const presetMatchers = [
+      { id: "qontext-ai", company: "qontext", domain: "qontext.ai" },
+      { id: "linear-app", company: "linear", domain: "linear.app" },
+      { id: "stripe-com", company: "stripe", domain: "stripe.com" },
+    ];
+
+    let matchedId = null;
+    for (const pm of presetMatchers) {
+      if (
+        brandId === pm.id ||
+        (brandId === "default" && pm.id === "qontext-ai") ||
+        companyLower === pm.company ||
+        urlLower.includes(pm.domain)
+      ) {
+        matchedId = pm.id;
+        break;
+      }
+    }
+
+    const customOpt = presetSelect.querySelector('option[data-custom-brand="true"]');
+    if (matchedId) {
+      if (customOpt) customOpt.remove();
+      presetSelect.value = matchedId;
+    } else if (brandId) {
+      const optVal = `custom:${brandId}`;
+      const label = `${brand.company_name || brandId} (Onboarded)`;
+      if (customOpt) {
+        customOpt.value = optVal;
+        customOpt.textContent = label;
+      } else {
+        const opt = document.createElement("option");
+        opt.value = optVal;
+        opt.textContent = label;
+        opt.setAttribute("data-custom-brand", "true");
+        presetSelect.appendChild(opt);
+      }
+      presetSelect.value = optVal;
+    }
+  }
+
   function renderBrand(brand, meta = {}) {
     currentBrand = brand;
+    syncPresetSelectWithBrand(brand);
     document.getElementById("brandCompanyName").textContent = brand.company_name || "Brand";
     document.getElementById("brandTagline").textContent = brand.tagline || "";
     document.getElementById("brandSummary").textContent = brand.summary || "";
@@ -1202,11 +1251,24 @@
     if (presetSelect) {
       presetSelect.addEventListener("change", async (e) => {
         const presetId = e.target.value;
+        if (!presetId || presetId.startsWith("custom:")) return;
         const res = await fetch(`/api/presets/${presetId}/load`, { method: "POST" });
         if (res.ok) {
           const data = await res.json();
           renderBrand(data.brand);
           showToast(`Loaded ${data.brand.company_name} Brand Proof Sheet`);
+        }
+      });
+    }
+
+    const resetBrandBtn = document.getElementById("resetBrandBtn");
+    if (resetBrandBtn) {
+      resetBrandBtn.addEventListener("click", async () => {
+        const res = await fetch("/api/brand/reset", { method: "POST" });
+        if (res.ok) {
+          const data = await res.json();
+          renderBrand(data.brand);
+          showToast("Reset to Qontext (Default) Brand Proof Sheet");
         }
       });
     }

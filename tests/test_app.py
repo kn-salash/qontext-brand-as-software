@@ -2361,3 +2361,91 @@ def test_qontext_7_brand_in_action_demo_heuristic_and_mocked_gemini_and_ui_eleme
     assert gemini_demo["on_brand"]["score"] >= 90
     assert gemini_demo["off_brand"]["score"] < 80
     assert gemini_demo["comparison"]["issues_fixed_count"] >= 2
+
+
+def test_qontext_11_seed_qontext_on_load_reset_dropdown_sync_and_accept_all_route(
+    client: TestClient, isolated_state_file: Path
+) -> None:
+    """
+    Verify QONTEXT-11:
+    1. Fresh load shows H1 'Qontext' in GET / and seeds Qontext's own brand (id='qontext-ai', company_name='Qontext') on startup.
+    2. If state file contains a legacy loopback/junk '127' brand synthesized from 127.0.0.1, load_brand_state()
+       auto-reseeds the Qontext preset so fresh loads never show '127'.
+    3. Preset dropdown syncs with the active brand in app.js (syncPresetSelectWithBrand) and POST /api/brand/reset
+       restores the Qontext preset.
+    4. Fixed routes (especially POST /api/brand/accept-all) are registered above /api/brand/{section} and return 200
+       (both with empty body and with JSON payload).
+    """
+    import re
+
+    # 1. Fresh load HTML has H1 'Qontext' and GET /api/brand seeds Qontext preset
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    h1_match = re.search(r'<h1[^>]*id="brandCompanyName"[^>]*>\s*Qontext\s*</h1>', html_resp.text)
+    assert h1_match is not None, "Expected fresh load index.html to render H1 'Qontext'"
+
+    brand_resp = client.get("/api/brand")
+    assert brand_resp.status_code == 200
+    brand = brand_resp.json()["brand"]
+    assert brand["id"] == "qontext-ai"
+    assert brand["company_name"] == "Qontext"
+    assert brand["url"] == "https://qontext.ai"
+
+    # 2. Legacy junk '127' state synthesized from 127.0.0.1 is auto-reseeded to Qontext on load
+    junk_127_state = {
+        "id": "127-0-0-1",
+        "url": "http://127.0.0.1:3101/",
+        "company_name": "127",
+        "tagline": "Synthesized from 127.0.0.1",
+        "summary": "Junk loopback brand",
+        "logos": [],
+        "colors": [],
+        "typography": [],
+        "voice": [],
+        "examples": [],
+        "rules": [],
+    }
+    isolated_state_file.write_text(json.dumps(junk_127_state), encoding="utf-8")
+
+    reseeded_resp = client.get("/api/brand")
+    assert reseeded_resp.status_code == 200
+    reseeded_brand = reseeded_resp.json()["brand"]
+    assert reseeded_brand["company_name"] == "Qontext"
+    assert reseeded_brand["id"] == "qontext-ai"
+    assert reseeded_brand["url"] == "https://qontext.ai"
+
+    # 3. Switching to another preset and calling POST /api/brand/reset restores Qontext preset
+    linear_resp = client.post("/api/presets/linear-app/load")
+    assert linear_resp.status_code == 200
+    assert linear_resp.json()["brand"]["id"] == "linear-app"
+    assert linear_resp.json()["brand"]["company_name"] == "Linear"
+
+    reset_resp = client.post("/api/brand/reset")
+    assert reset_resp.status_code == 200
+    reset_brand = reset_resp.json()["brand"]
+    assert reset_brand["id"] == "qontext-ai"
+    assert reset_brand["company_name"] == "Qontext"
+
+    # Verify frontend JS keeps #presetSelect synced with brand state
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    assert "syncPresetSelectWithBrand" in js_resp.text
+    assert 'presetSelect.value = matchedId' in js_resp.text
+
+    # 4. POST /api/brand/accept-all returns 200 (never captured by /api/brand/{section} returning 400)
+    # Test with no body, empty JSON body, and section-scoped body
+    accept_no_body = client.post("/api/brand/accept-all")
+    assert accept_no_body.status_code == 200
+    for sec in ("logos", "colors", "typography", "voice", "examples", "rules"):
+        assert all(item["status"] == "accepted" for item in accept_no_body.json()["brand"][sec])
+
+    # Reset so some items are 'proposed' again, then test with JSON body
+    client.post("/api/brand/reset")
+    accept_sec = client.post("/api/brand/accept-all", json={"section": "colors"})
+    assert accept_sec.status_code == 200
+    assert all(item["status"] == "accepted" for item in accept_sec.json()["brand"]["colors"])
+
+    accept_all_json = client.post("/api/brand/accept-all", json={})
+    assert accept_all_json.status_code == 200
+    for sec in ("logos", "colors", "typography", "voice", "examples", "rules"):
+        assert all(item["status"] == "accepted" for item in accept_all_json.json()["brand"][sec])
