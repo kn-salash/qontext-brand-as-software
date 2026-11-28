@@ -4,9 +4,13 @@ import copy
 import html
 import ipaddress
 import json
+import logging
+import math
 import os
 import re
 import socket
+import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -16,7 +20,9 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+logger = logging.getLogger("qontext")
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -25,6 +31,11 @@ STATIC_DIR = BASE_DIR / "static"
 
 SEED_FILE = DATA_DIR / "seed_brands.json"
 STATE_FILE = STATE_DIR / "brand_state.json"
+
+STATE_LOCK = threading.RLock()
+
+MAX_TEXT_LENGTH = 2000
+MAX_SVG_BYTES = 50 * 1024
 
 app = FastAPI(
     title="Qontext — Brand as Software",
@@ -41,65 +52,118 @@ VALID_STATUSES = {"proposed", "accepted", "rejected"}
 
 
 class OnboardRequest(BaseModel):
-    url: str = Field(..., min_length=1, description="Company website URL to inspect")
-    notes: str | None = Field(default=None, description="Optional design notes or context")
+    url: str = Field(..., min_length=1, max_length=MAX_TEXT_LENGTH, description="Company website URL to inspect")
+    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional design notes or context")
     fetch_live: bool = Field(default=True, description="Whether to attempt fetching the live website HTML")
     answers: dict[str, str] | None = Field(default=None, description="Optional answers to follow-up onboarding questions")
+
+    @field_validator("answers")
+    @classmethod
+    def _validate_answers(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        if v is not None:
+            for k, val in v.items():
+                if len(str(k)) > MAX_TEXT_LENGTH or len(str(val)) > MAX_TEXT_LENGTH:
+                    raise ValueError(f"Answer fields cannot exceed {MAX_TEXT_LENGTH} characters")
+        return v
 
 
 class FollowUpAnswerRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict, description="Follow-up answers keyed by question ID or text")
-    url: str | None = Field(default=None, description="Optional URL to re-stage proposals with follow-up answers")
+    url: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional URL to re-stage proposals with follow-up answers")
+
+    @field_validator("answers")
+    @classmethod
+    def _validate_answers(cls, v: dict[str, str]) -> dict[str, str]:
+        for k, val in v.items():
+            if len(str(k)) > MAX_TEXT_LENGTH or len(str(val)) > MAX_TEXT_LENGTH:
+                raise ValueError(f"Answer fields cannot exceed {MAX_TEXT_LENGTH} characters")
+        return v
 
 
 class BrandMetaUpdate(BaseModel):
-    company_name: str | None = None
-    url: str | None = None
-    tagline: str | None = None
-    summary: str | None = None
+    company_name: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    url: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    tagline: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    summary: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+
+    @field_validator("company_name")
+    @classmethod
+    def _validate_company_name(cls, v: str | None) -> str | None:
+        if v is not None:
+            stripped = v.strip()
+            if not stripped:
+                raise ValueError("company_name cannot be blank")
+            return stripped
+        return v
 
 
 class ItemUpdateRequest(BaseModel):
     # Logos
-    name: str | None = None
-    variant: str | None = None
+    name: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    variant: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     svg: str | None = None
-    background: str | None = None
-    clearspace: str | None = None
+    background: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    clearspace: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     # Colors
-    hex: str | None = None
-    role: str | None = None
-    usage: str | None = None
-    confidence: float | None = None
+    hex: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    role: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    usage: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     # Typography
-    family: str | None = None
-    fallback: str | None = None
-    weight: str | None = None
-    scale: str | None = None
+    family: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    fallback: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    weight: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    scale: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     # Voice
-    pillar: str | None = None
-    description: str | None = None
-    example: str | None = None
+    pillar: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    description: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    example: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     # Examples
-    title: str | None = None
-    category: str | None = None
-    snippet: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    category: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    snippet: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     # Rules
-    do: str | None = None
-    dont: str | None = None
+    do: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    dont: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     # Shared across all items
-    agent_guidance: str | None = None
-    status: str | None = None
+    agent_guidance: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    status: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: str | None) -> str | None:
+        if v is not None:
+            stripped = v.strip()
+            if not stripped:
+                raise ValueError("name cannot be blank")
+            return stripped
+        return v
+
+    @field_validator("svg")
+    @classmethod
+    def _validate_svg_size(cls, v: str | None) -> str | None:
+        if v is not None:
+            if len(v.encode("utf-8")) > MAX_SVG_BYTES:
+                raise ValueError(f"SVG exceeds maximum size of {MAX_SVG_BYTES} bytes (50KB)")
+        return v
+
+    @field_validator("confidence")
+    @classmethod
+    def _validate_confidence(cls, v: float | None) -> float | None:
+        if v is not None:
+            if math.isnan(v) or math.isinf(v) or v < 0.0 or v > 1.0:
+                raise ValueError("confidence must be between 0 and 1")
+        return v
 
 
 class BulkAcceptRequest(BaseModel):
-    section: str | None = Field(default=None, description="Optional section to accept; if omitted, accepts all")
+    section: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional section to accept; if omitted, accepts all")
 
 
 class GuidanceEnhanceRequest(BaseModel):
-    section: str = Field(..., description="Brand section name (logos, colors, typography, voice, examples, rules)")
-    item_id: str = Field(..., description="ID of the item in that section")
-    context: str | None = Field(default=None, description="Optional extra instruction for sharpening agent guidance")
+    section: str = Field(..., max_length=MAX_TEXT_LENGTH, description="Brand section name (logos, colors, typography, voice, examples, rules)")
+    item_id: str = Field(..., max_length=MAX_TEXT_LENGTH, description="ID of the item in that section")
+    context: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional extra instruction for sharpening agent guidance")
 
 
 def _load_seed_presets() -> list[dict[str, Any]]:
@@ -318,25 +382,54 @@ def _default_brand_state() -> dict[str, Any]:
 
 
 def load_brand_state() -> dict[str, Any]:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    if STATE_FILE.exists():
-        try:
-            with STATE_FILE.open("r", encoding="utf-8") as f:
-                data = json.load(f)
+    with STATE_LOCK:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        if STATE_FILE.exists():
+            try:
+                with STATE_FILE.open("r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception as exc:
+                logger.error("Failed to parse brand state file %s: %s", STATE_FILE, exc, exc_info=True)
+                raise HTTPException(
+                    status_code=500,
+                    detail="Corrupted brand state file; refusing to overwrite existing state",
+                ) from exc
+            if not isinstance(data, dict):
+                logger.error("Brand state file %s did not contain a JSON object", STATE_FILE)
+                raise HTTPException(
+                    status_code=500,
+                    detail="Corrupted brand state file; expected JSON object",
+                )
             return _ensure_brand_sections(data)
-        except Exception:
-            pass
-    state = _default_brand_state()
-    save_brand_state(state)
-    return state
+        state = _default_brand_state()
+        save_brand_state(state)
+        return state
 
 
 def save_brand_state(state: dict[str, Any]) -> dict[str, Any]:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    _ensure_brand_sections(state)
-    with STATE_FILE.open("w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
-    return state
+    with STATE_LOCK:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        _ensure_brand_sections(state)
+        serialized = json.dumps(state, indent=2)
+        fd, tmp_path = tempfile.mkstemp(
+            dir=str(STATE_DIR),
+            prefix=f".{STATE_FILE.name}.",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+                tmp_file.write(serialized)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+            os.replace(tmp_path, STATE_FILE)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
+        return state
 
 
 BLOCKED_HOSTNAMES = {
@@ -1356,54 +1449,63 @@ def get_presets() -> dict[str, Any]:
 
 @app.post("/api/presets/{preset_id}/load")
 def load_preset_brand(preset_id: str) -> dict[str, Any]:
-    for preset in _load_seed_presets():
-        if preset.get("id") == preset_id:
-            state = copy.deepcopy(preset)
-            state["onboarding_source"] = "preset"
-            state["agent_steps"] = [
-                f"Loaded '{preset.get('company_name')}' brand home preset from curated seed library",
-                "All logos, colours, typography, voice pillars, examples, and agent guidance ready for editing",
-            ]
-            state["follow_up_questions"] = []
-            state["signal_strength"] = "strong"
-            save_brand_state(state)
-            return {"brand": state}
-    raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
+    with STATE_LOCK:
+        for preset in _load_seed_presets():
+            if preset.get("id") == preset_id:
+                state = copy.deepcopy(preset)
+                state["onboarding_source"] = "preset"
+                state["agent_steps"] = [
+                    f"Loaded '{preset.get('company_name')}' brand home preset from curated seed library",
+                    "All logos, colours, typography, voice pillars, examples, and agent guidance ready for editing",
+                ]
+                state["follow_up_questions"] = []
+                state["signal_strength"] = "strong"
+                save_brand_state(state)
+                return {"brand": state}
+        raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
 
 
 @app.post("/api/brand/reset")
 def reset_brand_state() -> dict[str, Any]:
-    state = _default_brand_state()
-    save_brand_state(state)
-    return {"brand": state}
+    with STATE_LOCK:
+        state = _default_brand_state()
+        save_brand_state(state)
+        return {"brand": state}
 
 
 @app.get("/api/brand")
 def get_brand() -> dict[str, Any]:
-    state = load_brand_state()
-    return {
-        "brand": state,
-        "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-        "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
-    }
+    with STATE_LOCK:
+        state = load_brand_state()
+        return {
+            "brand": state,
+            "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+            "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+        }
 
 
 @app.put("/api/brand/meta")
 def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
-    state = load_brand_state()
-    if req.company_name is not None:
-        state["company_name"] = req.company_name.strip()
     if req.url is not None:
         try:
-            state["url"] = normalize_url(req.url)
+            normalized_url = normalize_url(req.url)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if req.tagline is not None:
-        state["tagline"] = req.tagline.strip()
-    if req.summary is not None:
-        state["summary"] = req.summary.strip()
-    save_brand_state(state)
-    return {"brand": state}
+    else:
+        normalized_url = None
+
+    with STATE_LOCK:
+        state = load_brand_state()
+        if req.company_name is not None:
+            state["company_name"] = req.company_name.strip()
+        if normalized_url is not None:
+            state["url"] = normalized_url
+        if req.tagline is not None:
+            state["tagline"] = req.tagline.strip()
+        if req.summary is not None:
+            state["summary"] = req.summary.strip()
+        save_brand_state(state)
+        return {"brand": state}
 
 
 @app.post("/api/onboard/url")
@@ -1461,35 +1563,37 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
             f"Site signals are weak — generated {len(follow_up_questions)} follow-up questions to refine proposal"
         )
 
-    current_state = load_brand_state()
-    merged_state, merge_counts = merge_onboarding_proposal(
-        current_state=current_state,
-        proposal=proposal,
-        signal_strength=signal_strength,
-        follow_up_questions=follow_up_questions,
-    )
-    merged_state["agent_steps"].append(
-        f"Staged {merge_counts['staged_proposed']} proposed items for review while preserving {merge_counts['kept_accepted']} accepted brand items"
-    )
-    save_brand_state(merged_state)
+    with STATE_LOCK:
+        current_state = load_brand_state()
+        merged_state, merge_counts = merge_onboarding_proposal(
+            current_state=current_state,
+            proposal=proposal,
+            signal_strength=signal_strength,
+            follow_up_questions=follow_up_questions,
+        )
+        merged_state["agent_steps"].append(
+            f"Staged {merge_counts['staged_proposed']} proposed items for review while preserving {merge_counts['kept_accepted']} accepted brand items"
+        )
+        save_brand_state(merged_state)
 
-    return {
-        "brand": merged_state,
-        "proposal": proposal,
-        "source": source,
-        "signals": signals,
-        "signal_strength": signal_strength,
-        "follow_up_questions": follow_up_questions,
-        "merge_counts": merge_counts,
-        "steps": merged_state["agent_steps"],
-    }
+        return {
+            "brand": merged_state,
+            "proposal": proposal,
+            "source": source,
+            "signals": signals,
+            "signal_strength": signal_strength,
+            "follow_up_questions": follow_up_questions,
+            "merge_counts": merge_counts,
+            "steps": merged_state["agent_steps"],
+        }
 
 
 @app.post("/api/onboard/followup")
 def submit_onboarding_followup(req: FollowUpAnswerRequest) -> dict[str, Any]:
-    state = load_brand_state()
-    staged_meta = state.get("staged_proposal_meta") or {}
-    target_url = req.url or staged_meta.get("url") or state.get("url") or "https://qontext.ai"
+    with STATE_LOCK:
+        state = load_brand_state()
+        staged_meta = state.get("staged_proposal_meta") or {}
+        target_url = req.url or staged_meta.get("url") or state.get("url") or "https://qontext.ai"
 
     non_empty = {k: v.strip() for k, v in (req.answers or {}).items() if v and v.strip()}
     if not non_empty:
@@ -1503,46 +1607,53 @@ def submit_onboarding_followup(req: FollowUpAnswerRequest) -> dict[str, Any]:
     )
     result = onboard_from_url(onboard_req)
     # Clear follow-up questions once answered and refined
-    updated_state = load_brand_state()
-    updated_state["follow_up_questions"] = []
-    updated_state["signal_strength"] = "refined"
-    updated_state["agent_steps"].append(
-        f"Applied {len(non_empty)} follow-up answers to refine proposed items while keeping accepted brand items intact"
-    )
-    save_brand_state(updated_state)
-    result["brand"] = updated_state
-    result["follow_up_questions"] = []
-    result["signal_strength"] = "refined"
-    return result
+    with STATE_LOCK:
+        updated_state = load_brand_state()
+        updated_state["follow_up_questions"] = []
+        updated_state["signal_strength"] = "refined"
+        updated_state["agent_steps"].append(
+            f"Applied {len(non_empty)} follow-up answers to refine proposed items while keeping accepted brand items intact"
+        )
+        save_brand_state(updated_state)
+        result["brand"] = updated_state
+        result["follow_up_questions"] = []
+        result["signal_strength"] = "refined"
+        return result
 
 
 @app.post("/api/brand/guidance/enhance")
 def enhance_item_guidance(req: GuidanceEnhanceRequest) -> dict[str, Any]:
-    state = load_brand_state()
-    _, item = _find_section_and_item(state, req.section, req.item_id)
-    guidance, source = call_gemini_for_guidance(state, req.section, item, context=req.context)
-    item["agent_guidance"] = guidance
-    save_brand_state(state)
-    return {
-        "item": item,
-        "agent_guidance": guidance,
-        "source": source,
-        "brand": state,
-    }
+    with STATE_LOCK:
+        state_snapshot = load_brand_state()
+        _, item_snapshot = _find_section_and_item(state_snapshot, req.section, req.item_id)
+        item_copy = copy.deepcopy(item_snapshot)
+    guidance, source = call_gemini_for_guidance(state_snapshot, req.section, item_copy, context=req.context)
+    with STATE_LOCK:
+        state = load_brand_state()
+        _, item = _find_section_and_item(state, req.section, req.item_id)
+        item["agent_guidance"] = guidance
+        save_brand_state(state)
+        return {
+            "item": item,
+            "agent_guidance": guidance,
+            "source": source,
+            "brand": state,
+        }
 
 
 @app.post("/api/brand/accept-all")
 def accept_all_proposals(req: BulkAcceptRequest | None = None) -> dict[str, Any]:
-    state = load_brand_state()
-    target_sections = [req.section] if (req and req.section) else list(VALID_SECTIONS)
-    for sec in target_sections:
-        if sec not in VALID_SECTIONS:
-            raise HTTPException(status_code=400, detail=f"Invalid section '{sec}'")
-        for item in state.get(sec, []):
-            if item.get("status") != "rejected":
-                item["status"] = "accepted"
-    save_brand_state(state)
-    return {"brand": state}
+    with STATE_LOCK:
+        state = load_brand_state()
+        target_sections = [req.section] if (req and req.section) else list(VALID_SECTIONS)
+        for sec in target_sections:
+            if sec not in VALID_SECTIONS:
+                raise HTTPException(status_code=400, detail=f"Invalid section '{sec}'")
+            for item in state.get(sec, []):
+                if item.get("status") != "rejected":
+                    item["status"] = "accepted"
+        save_brand_state(state)
+        return {"brand": state}
 
 
 @app.get("/api/brand/export")
@@ -1659,134 +1770,137 @@ def _find_section_and_item(
 
 @app.patch("/api/brand/{section}/{item_id}")
 def update_section_item(section: str, item_id: str, req: ItemUpdateRequest) -> dict[str, Any]:
-    state = load_brand_state()
-    _, item = _find_section_and_item(state, section, item_id)
+    with STATE_LOCK:
+        state = load_brand_state()
+        _, item = _find_section_and_item(state, section, item_id)
 
-    updates = req.model_dump(exclude_none=True)
-    if "status" in updates and updates["status"] not in VALID_STATUSES:
-        raise HTTPException(status_code=400, detail=f"Invalid status '{updates['status']}'")
-    if "hex" in updates:
-        hex_val = updates["hex"].strip().upper()
-        if not hex_val.startswith("#"):
-            hex_val = "#" + hex_val
-        if not re.match(r"^#[0-9A-F]{6}$", hex_val):
-            raise HTTPException(status_code=422, detail="Hex colour must be a 6-digit hex code like #FF4F1F")
-        updates["hex"] = hex_val
-    if "background" in updates:
-        bg_val = updates["background"].strip().upper()
-        if not bg_val.startswith("#"):
-            bg_val = "#" + bg_val
-        if re.match(r"^#[0-9A-F]{6}$", bg_val):
-            updates["background"] = bg_val
-    if section == "logos" and "svg" in updates:
-        company_name = state.get("company_name", "Brand")
-        fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
-        updates["svg"] = sanitize_svg(str(updates["svg"] or ""), fallback_svg=fallback_svg)
+        updates = req.model_dump(exclude_none=True)
+        if "status" in updates and updates["status"] not in VALID_STATUSES:
+            raise HTTPException(status_code=400, detail=f"Invalid status '{updates['status']}'")
+        if "hex" in updates:
+            hex_val = updates["hex"].strip().upper()
+            if not hex_val.startswith("#"):
+                hex_val = "#" + hex_val
+            if not re.match(r"^#[0-9A-F]{6}$", hex_val):
+                raise HTTPException(status_code=422, detail="Hex colour must be a 6-digit hex code like #FF4F1F")
+            updates["hex"] = hex_val
+        if "background" in updates:
+            bg_val = updates["background"].strip().upper()
+            if not bg_val.startswith("#"):
+                bg_val = "#" + bg_val
+            if re.match(r"^#[0-9A-F]{6}$", bg_val):
+                updates["background"] = bg_val
+        if section == "logos" and "svg" in updates:
+            company_name = state.get("company_name", "Brand")
+            fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+            updates["svg"] = sanitize_svg(str(updates["svg"] or ""), fallback_svg=fallback_svg)
 
-    for k, v in updates.items():
-        item[k] = v.strip() if isinstance(v, str) else v
+        for k, v in updates.items():
+            item[k] = v.strip() if isinstance(v, str) else v
 
-    save_brand_state(state)
-    return {"item": item, "brand": state}
+        save_brand_state(state)
+        return {"item": item, "brand": state}
 
 
 @app.post("/api/brand/{section}")
 def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
     if section not in VALID_SECTIONS:
         raise HTTPException(status_code=400, detail=f"Invalid section '{section}'")
-    state = load_brand_state()
-    payload = req.model_dump(exclude_none=True)
-    new_id = f"{section[:3]}-{uuid.uuid4().hex[:6]}"
-    company_name = state.get("company_name", "Brand")
+    with STATE_LOCK:
+        state = load_brand_state()
+        payload = req.model_dump(exclude_none=True)
+        new_id = f"{section[:3]}-{uuid.uuid4().hex[:6]}"
+        company_name = state.get("company_name", "Brand")
 
-    if section == "logos":
-        bg_val = str(payload.get("background", "#F7F5F0")).strip().upper()
-        if not bg_val.startswith("#"):
-            bg_val = "#" + bg_val
-        if not re.match(r"^#[0-9A-F]{6}$", bg_val):
-            bg_val = "#F7F5F0"
-        fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
-        svg_val = sanitize_svg(str(payload.get("svg") or "").strip(), fallback_svg=fallback_svg)
-        item = {
-            "id": new_id,
-            "name": payload.get("name") or f"{company_name} Mark",
-            "variant": payload.get("variant") or "Secondary Lockup",
-            "svg": svg_val,
-            "background": bg_val,
-            "clearspace": payload.get("clearspace") or "Minimum 16px clearspace on all sides.",
-            "usage": payload.get("usage") or "Brand header, avatar badge, or watermark attribution.",
-            "agent_guidance": payload.get("agent_guidance") or "",
-            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
-        }
-    elif section == "colors":
-        hex_val = str(payload.get("hex", "#0B0C0E")).strip().upper()
-        if not hex_val.startswith("#"):
-            hex_val = "#" + hex_val
-        if not re.match(r"^#[0-9A-F]{6}$", hex_val):
-            hex_val = "#0B0C0E"
-        item = {
-            "id": new_id,
-            "name": payload.get("name") or "New Brand Colour",
-            "hex": hex_val,
-            "role": payload.get("role") or "Accent Token",
-            "usage": payload.get("usage") or "Apply purposefully across components.",
-            "agent_guidance": payload.get("agent_guidance") or "",
-            "confidence": float(payload.get("confidence", 1.0)),
-            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
-        }
-    elif section == "typography":
-        item = {
-            "id": new_id,
-            "role": payload.get("role") or "Component Label",
-            "family": payload.get("family") or "Inter",
-            "fallback": payload.get("fallback") or "system-ui, sans-serif",
-            "weight": payload.get("weight") or "500",
-            "scale": payload.get("scale") or "1rem / 1.5 line-height",
-            "usage": payload.get("usage") or "General interface typography.",
-            "agent_guidance": payload.get("agent_guidance") or "",
-            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
-        }
-    elif section == "voice":
-        item = {
-            "id": new_id,
-            "pillar": payload.get("pillar") or "Clear & Direct",
-            "description": payload.get("description") or "Write with precision and zero filler.",
-            "example": payload.get("example") or "Every token is verified before release.",
-            "agent_guidance": payload.get("agent_guidance") or "",
-            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
-        }
-    elif section == "examples":
-        item = {
-            "id": new_id,
-            "title": payload.get("title") or "Canonical UI / Copy Specimen",
-            "category": payload.get("category") or "Component Pattern",
-            "description": payload.get("description") or "Reference implementation showing brand tokens in action.",
-            "snippet": payload.get("snippet") or f"<div class=\"brand-card\">{company_name}</div>",
-            "agent_guidance": payload.get("agent_guidance") or "",
-            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
-        }
-    else:
-        item = {
-            "id": new_id,
-            "category": payload.get("category") or "General",
-            "do": payload.get("do") or "Use approved brand tokens and clear hierarchy.",
-            "dont": payload.get("dont") or "Do not introduce unverified styles.",
-            "agent_guidance": payload.get("agent_guidance") or "",
-            "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
-        }
+        if section == "logos":
+            bg_val = str(payload.get("background", "#F7F5F0")).strip().upper()
+            if not bg_val.startswith("#"):
+                bg_val = "#" + bg_val
+            if not re.match(r"^#[0-9A-F]{6}$", bg_val):
+                bg_val = "#F7F5F0"
+            fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
+            svg_val = sanitize_svg(str(payload.get("svg") or "").strip(), fallback_svg=fallback_svg)
+            item = {
+                "id": new_id,
+                "name": payload.get("name") or f"{company_name} Mark",
+                "variant": payload.get("variant") or "Secondary Lockup",
+                "svg": svg_val,
+                "background": bg_val,
+                "clearspace": payload.get("clearspace") or "Minimum 16px clearspace on all sides.",
+                "usage": payload.get("usage") or "Brand header, avatar badge, or watermark attribution.",
+                "agent_guidance": payload.get("agent_guidance") or "",
+                "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+            }
+        elif section == "colors":
+            hex_val = str(payload.get("hex", "#0B0C0E")).strip().upper()
+            if not hex_val.startswith("#"):
+                hex_val = "#" + hex_val
+            if not re.match(r"^#[0-9A-F]{6}$", hex_val):
+                hex_val = "#0B0C0E"
+            item = {
+                "id": new_id,
+                "name": payload.get("name") or "New Brand Colour",
+                "hex": hex_val,
+                "role": payload.get("role") or "Accent Token",
+                "usage": payload.get("usage") or "Apply purposefully across components.",
+                "agent_guidance": payload.get("agent_guidance") or "",
+                "confidence": float(payload.get("confidence", 1.0)),
+                "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+            }
+        elif section == "typography":
+            item = {
+                "id": new_id,
+                "role": payload.get("role") or "Component Label",
+                "family": payload.get("family") or "Inter",
+                "fallback": payload.get("fallback") or "system-ui, sans-serif",
+                "weight": payload.get("weight") or "500",
+                "scale": payload.get("scale") or "1rem / 1.5 line-height",
+                "usage": payload.get("usage") or "General interface typography.",
+                "agent_guidance": payload.get("agent_guidance") or "",
+                "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+            }
+        elif section == "voice":
+            item = {
+                "id": new_id,
+                "pillar": payload.get("pillar") or "Clear & Direct",
+                "description": payload.get("description") or "Write with precision and zero filler.",
+                "example": payload.get("example") or "Every token is verified before release.",
+                "agent_guidance": payload.get("agent_guidance") or "",
+                "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+            }
+        elif section == "examples":
+            item = {
+                "id": new_id,
+                "title": payload.get("title") or "Canonical UI / Copy Specimen",
+                "category": payload.get("category") or "Component Pattern",
+                "description": payload.get("description") or "Reference implementation showing brand tokens in action.",
+                "snippet": payload.get("snippet") or f"<div class=\"brand-card\">{company_name}</div>",
+                "agent_guidance": payload.get("agent_guidance") or "",
+                "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+            }
+        else:
+            item = {
+                "id": new_id,
+                "category": payload.get("category") or "General",
+                "do": payload.get("do") or "Use approved brand tokens and clear hierarchy.",
+                "dont": payload.get("dont") or "Do not introduce unverified styles.",
+                "agent_guidance": payload.get("agent_guidance") or "",
+                "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
+            }
 
-    if not item.get("agent_guidance"):
-        item["agent_guidance"] = _synthesize_default_guidance(section, item, company_name)
+        if not item.get("agent_guidance"):
+            item["agent_guidance"] = _synthesize_default_guidance(section, item, company_name)
 
-    state.setdefault(section, []).append(item)
-    save_brand_state(state)
-    return {"item": item, "brand": state}
+        state.setdefault(section, []).append(item)
+        save_brand_state(state)
+        return {"item": item, "brand": state}
 
 
 @app.delete("/api/brand/{section}/{item_id}")
 def delete_section_item(section: str, item_id: str) -> dict[str, Any]:
-    state = load_brand_state()
-    items, item = _find_section_and_item(state, section, item_id)
-    items.remove(item)
-    save_brand_state(state)
-    return {"deleted": item_id, "brand": state}
+    with STATE_LOCK:
+        state = load_brand_state()
+        items, item = _find_section_and_item(state, section, item_id)
+        items.remove(item)
+        save_brand_state(state)
+        return {"deleted": item_id, "brand": state}

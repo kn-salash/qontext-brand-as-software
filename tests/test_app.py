@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -734,3 +736,172 @@ def test_frontend_renders_logos_via_img_data_uri_and_not_raw_svg_innerhtml(
     assert "<img" in js_code
     assert "${svgContent}" not in js_code
     assert "${logoSvg}" not in js_code
+
+
+def test_16_concurrent_writes_plus_reads_preserve_every_change(
+    client: TestClient,
+) -> None:
+    """
+    Verify QONTEXT-10: 16 concurrent write threads plus concurrent read threads
+    serialize via STATE_LOCK and atomic os.replace without losing any updates or reading torn JSON.
+    """
+    init_resp = client.get("/api/brand")
+    assert init_resp.status_code == 200
+
+    num_writers = 16
+    num_readers = 8
+    barrier = threading.Barrier(num_writers + num_readers)
+
+    def writer_task(idx: int) -> tuple[int, str, str]:
+        thread_client = TestClient(app)
+        expected_name = f"Concurrent Token {idx:02d}"
+        expected_hex = f"#10{idx:02X}AA"
+        barrier.wait(timeout=10.0)
+        resp = thread_client.post(
+            "/api/brand/colors",
+            json={
+                "name": expected_name,
+                "hex": expected_hex,
+                "role": f"Role {idx}",
+                "usage": f"Concurrent usage {idx}",
+                "confidence": round(idx / 20.0, 2),
+            },
+        )
+        assert resp.status_code == 200, f"Writer {idx} failed: {resp.text}"
+        created_id = resp.json()["item"]["id"]
+        return idx, created_id, expected_name
+
+    def reader_task(idx: int) -> int:
+        thread_client = TestClient(app)
+        barrier.wait(timeout=10.0)
+        for _ in range(3):
+            resp = thread_client.get("/api/brand")
+            assert resp.status_code == 200, f"Reader {idx} failed: {resp.text}"
+            brand = resp.json()["brand"]
+            assert isinstance(brand.get("colors"), list)
+        return idx
+
+    with ThreadPoolExecutor(max_workers=num_writers + num_readers) as pool:
+        writer_futures = [pool.submit(writer_task, i) for i in range(num_writers)]
+        reader_futures = [pool.submit(reader_task, i) for i in range(num_readers)]
+
+        writer_results = [f.result(timeout=20.0) for f in writer_futures]
+        for rf in reader_futures:
+            rf.result(timeout=20.0)
+
+    final_resp = client.get("/api/brand")
+    assert final_resp.status_code == 200
+    final_colors = final_resp.json()["brand"]["colors"]
+    final_by_id = {c["id"]: c for c in final_colors}
+    final_names = {c["name"] for c in final_colors}
+
+    assert len(writer_results) == 16
+    for idx, created_id, expected_name in writer_results:
+        assert created_id in final_by_id, f"Lost concurrent write {idx} ({created_id})"
+        assert expected_name in final_names
+
+
+def test_corrupted_state_file_returns_500_and_does_not_reseed(
+    client: TestClient, isolated_state_file: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    Verify QONTEXT-10: A JSON parse error on the state file must log an error, return 500,
+    and leave the corrupted file untouched instead of silently reseeding and wiping user state.
+    """
+    corrupted_raw = "{broken json: user precious edits that must not be overwritten"
+    isolated_state_file.write_text(corrupted_raw, encoding="utf-8")
+
+    with caplog.at_level("ERROR"):
+        get_resp = client.get("/api/brand")
+        assert get_resp.status_code == 500
+        assert "Corrupted brand state file" in get_resp.json()["detail"]
+
+        post_resp = client.post("/api/brand/colors", json={"name": "Valid Name", "hex": "#112233"})
+        assert post_resp.status_code == 500
+
+    assert any("Failed to parse brand state file" in rec.message for rec in caplog.records)
+    # File on disk must NOT be overwritten with default seed state
+    assert isolated_state_file.read_text(encoding="utf-8") == corrupted_raw
+
+
+def test_field_validation_limits_return_422(client: TestClient) -> None:
+    """
+    Verify QONTEXT-10 field limits:
+    - confidence must be 0..1
+    - reject blank name / company_name
+    - cap text fields at 2,000 chars
+    - cap SVG at 50KB (51,200 bytes)
+    - invalid inputs return 422
+    """
+    # 1. Confidence out of 0..1 range -> 422
+    for bad_conf in (-0.01, -1.0, 1.01, 2.5):
+        resp = client.post(
+            "/api/brand/colors",
+            json={"name": "Test Swatch", "hex": "#112233", "confidence": bad_conf},
+        )
+        assert resp.status_code == 422, f"Expected 422 for confidence={bad_conf}"
+
+        patch_resp = client.patch(
+            "/api/brand/colors/col-1",
+            json={"confidence": bad_conf},
+        )
+        assert patch_resp.status_code == 422, f"Expected 422 on PATCH for confidence={bad_conf}"
+
+    # Valid boundary confidence values 0.0 and 1.0 -> 200
+    for good_conf in (0.0, 0.5, 1.0):
+        ok_resp = client.patch("/api/brand/colors/col-1", json={"confidence": good_conf})
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["item"]["confidence"] == good_conf
+
+    # 2. Reject blank name and blank company_name -> 422
+    for blank in ("", "   ", "\t\n"):
+        meta_resp = client.put("/api/brand/meta", json={"company_name": blank})
+        assert meta_resp.status_code == 422, f"Expected 422 for blank company_name={blank!r}"
+
+        color_post = client.post("/api/brand/colors", json={"name": blank, "hex": "#112233"})
+        assert color_post.status_code == 422, f"Expected 422 for blank color name={blank!r}"
+
+        logo_post = client.post("/api/brand/logos", json={"name": blank})
+        assert logo_post.status_code == 422, f"Expected 422 for blank logo name={blank!r}"
+
+        color_patch = client.patch("/api/brand/colors/col-1", json={"name": blank})
+        assert color_patch.status_code == 422, f"Expected 422 for PATCH blank name={blank!r}"
+
+    # 3. Cap text fields at 2,000 chars -> 422
+    too_long_text = "a" * 2001
+    exact_limit_text = "b" * 2000
+
+    assert client.put("/api/brand/meta", json={"tagline": too_long_text}).status_code == 422
+    assert client.put("/api/brand/meta", json={"summary": too_long_text}).status_code == 422
+    assert client.put("/api/brand/meta", json={"company_name": too_long_text}).status_code == 422
+    assert client.post("/api/brand/colors", json={"name": "Valid", "usage": too_long_text}).status_code == 422
+    assert client.patch("/api/brand/colors/col-1", json={"agent_guidance": too_long_text}).status_code == 422
+    assert client.post("/api/brand/examples", json={"title": "Valid", "snippet": too_long_text}).status_code == 422
+    assert client.post("/api/brand/rules", json={"do": too_long_text}).status_code == 422
+    assert client.post("/api/onboard/url", json={"url": "https://example.com", "notes": too_long_text, "fetch_live": False}).status_code == 422
+
+    # Exactly 2,000 chars succeeds
+    ok_text_resp = client.patch("/api/brand/colors/col-1", json={"usage": exact_limit_text})
+    assert ok_text_resp.status_code == 200
+    assert len(ok_text_resp.json()["item"]["usage"]) == 2000
+
+    # 4. Cap SVG at 50KB (51,200 bytes) -> 422
+    oversized_svg = '<svg viewBox="0 0 64 64">' + ("<rect width='1' height='1'/>" * 2000) + "</svg>"
+    assert len(oversized_svg.encode("utf-8")) > 50 * 1024
+
+    svg_post = client.post(
+        "/api/brand/logos",
+        json={"name": "Oversized Logo", "svg": oversized_svg},
+    )
+    assert svg_post.status_code == 422
+
+    svg_patch = client.patch(
+        "/api/brand/logos/log-1",
+        json={"svg": oversized_svg},
+    )
+    assert svg_patch.status_code == 422
+
+    # SVG under 50KB succeeds
+    valid_svg = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="16" fill="#FF4F1F"/></svg>'
+    ok_svg = client.patch("/api/brand/logos/log-1", json={"svg": valid_svg})
+    assert ok_svg.status_code == 200
