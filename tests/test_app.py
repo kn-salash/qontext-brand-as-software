@@ -3688,3 +3688,189 @@ def test_qontext_13_export_counts_modal_close_reject_labels_undo_and_mobile_head
     assert "white-space: pre-wrap" in css_text
     assert "@media (max-width: 40rem)" in css_text
     assert ".booth-toolbar" in css_text
+
+
+def test_qontext_18_separate_measured_rules_and_judgement_calls_confidence_person_routing_and_slider(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-18:
+    - In /api/check output and the UI, separate measured findings (colour, font, size, banned words: auto-fixable)
+      from judgement calls (tone, hierarchy) with a confidence, and send anything below 0.6 confidence to a person.
+    - Show a before/after slider for the auto-fix.
+    - Done when a check returns both groups and the UI shows them apart.
+    """
+    # 1. Verify UI HTML, JS, and CSS for separated Measured Findings vs. Judgement Calls groups,
+    #    Sent to a Person (< 0.60 confidence) escalation tray, and the Before/After Auto-Fix slider.
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    html_text = html_resp.text
+    assert 'id="measuredRulesGroupCard"' in html_text
+    assert 'data-check-group="measured"' in html_text
+    assert 'id="judgementCallsGroupCard"' in html_text
+    assert 'data-check-group="judgement"' in html_text
+    assert 'id="sentToPersonQueueBox"' in html_text
+    assert 'id="sentToPersonList"' in html_text
+    assert 'id="checkAutoFixSliderPanel"' in html_text
+    assert 'id="autoFixBeforeAfterSlider"' in html_text
+    assert 'type="range"' in html_text
+    assert 'id="autoFixSplitViewport"' in html_text
+    assert 'id="autoFixBeforePane"' in html_text
+    assert 'id="autoFixAfterOverlay"' in html_text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    js_text = js_resp.text
+    assert "updateAutoFixBeforeAfterSlider" in js_text
+    assert "Auto-Fixable" in js_text
+    assert "Sent to a Person" in js_text
+    assert "data-confidence=" in js_text
+
+    # 2. Check HTML payload containing all 4 measured dimensions (colour, font, size, banned_words)
+    #    plus judgement calls (tone and hierarchy, including < 0.6 confidence sent to a person).
+    sample_html = (
+        '<section style="background: #123456; color: #FF00FF; font-family: Comic Sans MS, cursive; font-size: 9px;">\n'
+        "  <h1>UNLEASH REVOLUTIONARY BRAND MAGIC!</h1>\n"
+        "  <h3>Skipped H2 Subhead</h3>\n"
+        "  <p>Are you tired of drift? We sort of think our intuitive platform will maybe help your team build better.</p>\n"
+        "</section>"
+    )
+    resp = client.post("/api/check", json={"content": sample_html, "format": "html"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["confidence_threshold"] == 0.6
+    assert "groups" in data
+    assert "measured_findings" in data["groups"]
+    assert "judgement_calls" in data["groups"]
+    assert "sent_to_person" in data["groups"]
+
+    measured = data["measured_findings"]
+    judgement = data["judgement_calls"]
+    sent_to_person = data["sent_to_person"]
+
+    assert len(measured) >= 4
+    assert len(judgement) >= 2
+    assert measured == data["measured_violations"]
+    assert judgement == data["judgement_violations"]
+
+    # Every measured finding is auto_fixable=True and covers colour, font, size, and banned_words
+    measured_dimensions = {m["dimension"] for m in measured}
+    assert {"colour", "font", "size", "banned_words"}.issubset(measured_dimensions)
+    for m in measured:
+        assert m["type"] == "measured"
+        assert m["group"] == "measured"
+        assert m["auto_fixable"] is True
+        assert m["routed_to_person"] is False
+
+    # Judgement calls cover tone and hierarchy, carry a confidence (0..1), and anything < 0.6 is sent to a person
+    judgement_dimensions = {j["dimension"] for j in judgement}
+    assert {"tone", "hierarchy"}.issubset(judgement_dimensions)
+    low_conf_items = [j for j in judgement if j["confidence"] < 0.6]
+    high_conf_items = [j for j in judgement if j["confidence"] >= 0.6]
+    assert len(low_conf_items) >= 1
+    assert len(high_conf_items) >= 1
+
+    for j in judgement:
+        assert j["type"] == "judgement"
+        assert j["group"] == "judgement"
+        assert j["auto_fixable"] is False
+        assert 0.0 <= j["confidence"] <= 1.0
+        if j["confidence"] < 0.6:
+            assert j["routed_to_person"] is True
+            assert j["sent_to_person"] is True
+            assert j["needs_human_review"] is True
+            assert j["routing"] == "person"
+            assert j["assigned_to"] == "Human Brand Reviewer"
+            assert j in sent_to_person
+        else:
+            assert j["routed_to_person"] is False
+            assert j["sent_to_person"] is False
+
+    assert data["counts"]["auto_fixable"] == len(measured)
+    assert data["counts"]["sent_to_person"] == len(sent_to_person)
+    assert len(sent_to_person) == len(low_conf_items)
+
+    # Verify auto_fix before/after payload for the slider resolves colour, font, size, and banned words
+    auto_fix = data["auto_fix"]
+    assert auto_fix["before"] == sample_html
+    assert auto_fix["after"] == data["fixed_content"]
+    assert auto_fix["auto_fixable_count"] == len(measured)
+    assert len(auto_fix["changes"]) == len(measured)
+    assert "#123456" not in auto_fix["after"]
+    assert "Comic Sans MS" not in auto_fix["after"]
+    assert "font-size: 9px" not in auto_fix["after"]
+    assert "font-size: 0.8125rem" in auto_fix["after"]
+    assert "revolutionary" not in auto_fix["after"].lower()
+
+    # 3. Also test Gemini-backed /api/check returning both >= 0.6 and < 0.6 confidence judgement calls
+    monkeypatch.setenv("GEMINI_API_KEY", "test-qontext-18-gemini-key")
+
+    mock_gemini_payload = {
+        "judgement_violations": [
+            {
+                "category": "Tone of Voice Cadence",
+                "dimension": "tone",
+                "rule": "Architectural Clarity",
+                "severity": "warning",
+                "excerpt": "We sort of built a tool",
+                "message": "Hedging language dilutes technical authority.",
+                "fix": "State the capability directly.",
+                "replacement": "We built a deterministic system",
+                "confidence": 0.88,
+                "needs_human_review": False,
+            },
+            {
+                "category": "Ambiguous Visual Hierarchy",
+                "dimension": "hierarchy",
+                "rule": "Focal CTA vs Headline Weight",
+                "severity": "info",
+                "excerpt": "<h1>...</h1><h3>...</h3>",
+                "message": "Unclear whether secondary subhead should be H2 or eyebrow kbd.",
+                "fix": "Send to human designer for hierarchy review.",
+                "replacement": "",
+                "confidence": 0.45,
+                "needs_human_review": False,
+            },
+        ],
+        "fixed_content": "<section style=\"color: #0B0C0E;\">We built a deterministic system.</section>",
+        "summary": "Measured rules auto-fixed; 1 low-confidence hierarchy call (0.45) sent to a person.",
+    }
+
+    class DummyGeminiCheck18Resp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(mock_gemini_payload)}]}}
+                ]
+            }
+
+    orig_post = main_module.httpx.Client.post
+
+    def mock_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            return DummyGeminiCheck18Resp()
+        return orig_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_post)
+
+    gem_resp = client.post(
+        "/api/check",
+        json={"content": '<div style="color: #FF00AA; font-size: 8px;">We sort of built a tool!</div>'},
+    )
+    assert gem_resp.status_code == 200
+    gem_data = gem_resp.json()
+    assert gem_data["source"] == "gemini"
+    assert len(gem_data["measured_findings"]) >= 3  # colour #FF00AA, size 8px, exclamation '!'
+    assert len(gem_data["judgement_calls"]) == 2
+    assert len(gem_data["sent_to_person"]) == 1
+    escalated = gem_data["sent_to_person"][0]
+    assert escalated["confidence"] == 0.45
+    assert escalated["routed_to_person"] is True
+    assert escalated["sent_to_person"] is True
+    assert escalated["assigned_to"] == "Human Brand Reviewer"

@@ -804,44 +804,138 @@
                 <div class="flex items-center gap-2 flex-wrap">
                   <span id="checkScoreBadge" class="proof-mark-pill-pass">100 / 100 PASSED</span>
                   <span id="checkSourceBadge" class="status-badge" style="background: var(--graphite); color: var(--sheet);">ENGINE: HEURISTIC</span>
-                  <span id="checkHumanReviewBadge" class="hidden status-badge status-badge-proposed">⚠ Human Taste Review Recommended</span>
+                  <span id="checkHumanReviewBadge" class="hidden status-badge status-badge-proposed">⚠ Sent to a Person (&lt;0.60 Confidence)</span>
                 </div>
                 <p id="checkSummaryText" class="text-xs font-mono-code"></p>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   id="applyFixedContentBtn"
                   class="btn-yellow font-mono-code text-xs"
                 >
-                  ✦ Apply Suggested Fixes to Editor
+                  ✦ Apply Auto-Fix to Editor
                 </button>
               </div>
             </div>
 
+            <!-- Interactive Before / After Auto-Fix Slider (QONTEXT-18) -->
+            <div id="checkAutoFixSliderPanel" class="proof-sheet space-y-3" style="background: var(--booth);">
+              <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="proof-meta-kicker proof-meta-kicker--pass">Auto-Fix Proof Comparison Slider</span>
+                    <span id="autoFixCountPill" class="status-badge status-badge-accepted">0 auto-fixes applied</span>
+                  </div>
+                  <h4 class="type-section text-base mt-0.5">Before / After Auto-Fix Slider</h4>
+                  <p class="text-xs" style="color: var(--graphite);">
+                    Drag the slider to compare the original draft (<strong>Before</strong>: off-brand colours, fonts, sizes, banned words) against the deterministic <strong>After Auto-Fix</strong> proof.
+                  </p>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <button type="button" id="sliderSetBeforeBtn" class="btn-magenta font-mono-code text-xs px-2.5 py-1">
+                    0% Before
+                  </button>
+                  <button type="button" id="sliderSetSplitBtn" class="btn-proof font-mono-code text-xs px-2.5 py-1">
+                    50% Split
+                  </button>
+                  <button type="button" id="sliderSetAfterBtn" class="btn-pass font-mono-code text-xs px-2.5 py-1">
+                    100% After Auto-Fix
+                  </button>
+                </div>
+              </div>
+
+              <!-- Range Control -->
+              <div class="flex items-center gap-3 p-2.5" style="background: var(--sheet); border: var(--border-control);">
+                <span class="proof-mark-pill-violation">BEFORE</span>
+                <label for="autoFixBeforeAfterSlider" class="sr-only">Before and After Auto-Fix Comparison Slider</label>
+                <input
+                  id="autoFixBeforeAfterSlider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="50"
+                  aria-label="Before and After Auto-Fix Comparison Slider"
+                  class="autofix-range-input flex-1 cursor-pointer"
+                />
+                <span id="autoFixSliderPctBadge" class="status-badge" style="background: var(--ink); color: var(--yellow);">50% Split</span>
+                <span class="proof-mark-pill-pass">AFTER AUTO-FIX</span>
+              </div>
+
+              <!-- Dual-Layer Before/After Split Viewport -->
+              <div id="autoFixSplitViewport" class="autofix-split-viewport">
+                <!-- Base Layer: BEFORE (Original Input) -->
+                <div id="autoFixBeforePane" class="autofix-split-pane autofix-split-pane--before">
+                  <div class="flex items-center justify-between gap-2 mb-2 pb-1.5" style="border-bottom: var(--border-hair);">
+                    <span class="proof-mark-pill-violation">BEFORE // ORIGINAL INPUT</span>
+                    <span class="font-mono-code text-xs" style="color: var(--graphite);">Unmodified artifact</span>
+                  </div>
+                  <div id="autoFixBeforeVisual" class="text-xs font-mono-code mb-2"></div>
+                  <pre id="checkBeforeOutputPre" class="font-mono-code text-xs"></pre>
+                </div>
+
+                <!-- Overlay Clipped Layer: AFTER (Auto-Fixed Output) -->
+                <div id="autoFixAfterOverlay" class="autofix-split-pane autofix-split-pane--after" style="width: 50%;">
+                  <div class="flex items-center justify-between gap-2 mb-2 pb-1.5" style="border-bottom: var(--border-hair);">
+                    <span class="proof-mark-pill-pass">AFTER // AUTO-FIXED PROOF</span>
+                    <span class="font-mono-code text-xs" style="color: var(--pass);">Measured tokens &amp; fixes applied</span>
+                  </div>
+                  <div id="autoFixAfterVisual" class="text-xs font-mono-code mb-2"></div>
+                  <pre id="checkAfterSliderPre" class="font-mono-code text-xs"></pre>
+                </div>
+
+                <!-- Vertical Divider Handle -->
+                <div id="autoFixSplitDivider" class="autofix-split-divider" style="left: 50%;" aria-hidden="true">
+                  <span class="autofix-split-handle">⇄</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Two Distinct Groups: Measured Rules (Auto-Fixable) vs. Judgement Calls (with Confidence) -->
             <div class="proof-grid-2">
-              <!-- Measured Rules Column -->
-              <div class="proof-sheet space-y-3" style="background: var(--booth);">
-                <div class="flex items-center justify-between gap-2">
+              <!-- Group 1: Measured Rules Column (Colour, Font, Size, Banned Words: Auto-Fixable) -->
+              <div id="measuredRulesGroupCard" data-check-group="measured" class="proof-sheet space-y-3" style="background: var(--booth);">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
                   <div>
-                    <span class="proof-meta-kicker proof-meta-kicker--magenta">Deterministic Tokens &amp; Lexical Marks</span>
-                    <h4 class="type-section text-base">Measured Rule Violations</h4>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="proof-meta-kicker proof-meta-kicker--magenta">Group 01 // Deterministic Rules</span>
+                      <span class="status-badge status-badge-accepted">AUTO-FIXABLE</span>
+                    </div>
+                    <h4 class="type-section text-base mt-0.5">Measured Findings (Colour, Font, Size, Banned Words)</h4>
                   </div>
                   <span id="measuredCountBadge" class="status-badge status-badge-rejected">0</span>
                 </div>
+                <p class="text-xs" style="color: var(--graphite);">
+                  Binary token checks (hex palette, font families, type size scale, casing, punctuation, banned words). 100% deterministic and auto-fixed in the slider above.
+                </p>
                 <div id="measuredViolationsList" class="space-y-2.5"></div>
               </div>
 
-              <!-- Judgement Calls Column -->
-              <div class="proof-sheet space-y-3" style="background: var(--booth);">
-                <div class="flex items-center justify-between gap-2">
+              <!-- Group 2: Judgement Calls Column (Tone, Hierarchy with Confidence & <0.60 Escalation to a Person) -->
+              <div id="judgementCallsGroupCard" data-check-group="judgement" class="proof-sheet space-y-3" style="background: var(--booth);">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
                   <div>
-                    <span class="proof-meta-kicker proof-meta-kicker--cyan">Nuanced Voice, Cadence &amp; Coherence</span>
-                    <h4 class="type-section text-base">Judgement Calls</h4>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="proof-meta-kicker proof-meta-kicker--cyan">Group 02 // Taste &amp; Editorial Calls</span>
+                      <span class="status-badge" style="background: var(--ink); color: var(--yellow);">CONFIDENCE SCORED</span>
+                    </div>
+                    <h4 class="type-section text-base mt-0.5">Judgement Calls (Tone &amp; Hierarchy)</h4>
                   </div>
                   <span id="judgementCountBadge" class="status-badge status-badge-proposed">0</span>
                 </div>
+                <p class="text-xs" style="color: var(--graphite);">
+                  Nuanced evaluations of tone of voice and visual hierarchy with a <code>0.00–1.00</code> confidence score. Anything below <strong>0.60 confidence</strong> is sent to a person.
+                </p>
                 <div id="judgementViolationsList" class="space-y-2.5"></div>
+
+                <!-- Dedicated 'Sent to a Person (< 0.60 Confidence)' Escalation Tray -->
+                <div id="sentToPersonQueueBox" class="hidden pt-3 space-y-2" style="border-top: var(--border-control);">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <span class="proof-meta-kicker proof-meta-kicker--magenta">👤 Escalated to Human Reviewer (Confidence &lt; 0.60)</span>
+                    <span id="sentToPersonCountBadge" class="status-badge status-badge-proposed">0 sent to a person</span>
+                  </div>
+                  <div id="sentToPersonList" class="space-y-2"></div>
+                </div>
               </div>
             </div>
 

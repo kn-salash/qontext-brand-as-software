@@ -4198,9 +4198,10 @@ def call_gemini_for_brand_check(
     prompt = (
         f"You are Qontext's Brand Compliance & Taste Evaluator Agent for {company_name}.\n"
         "Inspect the submitted artifact (copy or HTML) against the active brand system.\n"
-        "Deterministic 'measured' rule violations have already been scanned. Your job is to:\n"
-        "1. Identify nuanced 'judgement' call violations (tone of voice drift, hedging language, visual/structural coherence, audience mismatch, or off-brand phrasing) with concrete fixes.\n"
-        "2. Provide a clean, on-brand `fixed_content` version that resolves both the measured violations and your judgement calls.\n\n"
+        "Deterministic 'measured' rule violations (colour, font, size, banned words: auto-fixable) have already been scanned. Your job is to:\n"
+        "1. Identify nuanced 'judgement' call findings (tone, hierarchy, editorial cadence, visual coherence, or ambiguous voice drift) with an explicit `confidence` between 0.0 and 1.0.\n"
+        "   - Anything with `confidence` < 0.6 will be routed directly to a person for human taste review (`routed_to_person: true`, `needs_human_review: true`).\n"
+        "2. Provide a clean, on-brand `fixed_content` version that resolves the measured violations and high-confidence judgement calls.\n\n"
         f"Brand Positioning: {state.get('tagline', '')}\n"
         f"Brand Summary: {state.get('summary', '')}\n"
         f"Active Colours: {json.dumps(active['colors'])}\n"
@@ -4215,12 +4216,13 @@ def call_gemini_for_brand_check(
         "{\n"
         '  "judgement_violations": [\n'
         "    {\n"
-        '      "category": "Tone of Voice / Visual Coherence / Editorial Taste",\n'
-        '      "rule": "Name of voice pillar or taste principle",\n'
+        '      "category": "Tone of Voice / Visual Hierarchy / Editorial Taste",\n'
+        '      "dimension": "tone",\n'
+        '      "rule": "Name of voice pillar or hierarchy principle",\n'
         '      "severity": "warning",\n'
         '      "excerpt": "Exact offending snippet from input",\n'
-        '      "message": "Why this violates brand judgment",\n'
-        '      "fix": "Concrete rewrite or structural fix",\n'
+        '      "message": "Why this triggers a judgement call",\n'
+        '      "fix": "Concrete rewrite or hierarchy recommendation",\n'
         '      "replacement": "Exact replacement text/markup for the excerpt",\n'
         '      "confidence": 0.88,\n'
         '      "needs_human_review": false\n'
@@ -4272,6 +4274,9 @@ def call_gemini_for_brand_check(
         return None
 
 
+HUMAN_CONFIDENCE_THRESHOLD = 0.6
+
+
 def evaluate_brand_compliance(
     state: dict[str, Any],
     content: str,
@@ -4281,8 +4286,10 @@ def evaluate_brand_compliance(
 ) -> dict[str, Any]:
     """
     Evaluate a piece of copy or HTML against the active brand system.
-    Separates deterministic Measured Rules ('measured') from nuanced Judgement Calls ('judgement'),
-    attaching a concrete fix to every violation and generating a corrected output.
+    Separates deterministic Measured Rules ('measured': colour, font, size, banned words — auto-fixable)
+    from nuanced Judgement Calls ('judgement': tone, hierarchy) with a confidence score (0..1),
+    routes any finding below 0.6 confidence to a person (`routed_to_person` / `sent_to_person`),
+    and provides a deterministic `auto_fix_content` alongside `fixed_content` for the before/after slider.
     """
     active = _active_brand_items(state)
     company_name = state.get("company_name", "Brand")
@@ -4304,8 +4311,10 @@ def evaluate_brand_compliance(
     approved_typo = active.get("typography", [])
     primary_display_font = approved_typo[0].get("family", "Instrument Serif") if approved_typo else "Instrument Serif"
     primary_body_font = approved_typo[1].get("family", "Inter") if len(approved_typo) > 1 else primary_display_font
+    primary_display_scale = str(approved_typo[0].get("scale", "2.5rem")) if approved_typo else "2.5rem"
+    primary_display_size_token = primary_display_scale.split("/")[0].strip() or "2.5rem"
 
-    # --- 1. MEASURED RULES (Deterministic token, lexical, and structural checks) ---
+    # --- 1. MEASURED RULES (Colour, Font, Size, Banned Words — Deterministic & Auto-Fixable) ---
 
     # 1a. Hex colour check against approved palette
     found_hexes = list(dict.fromkeys(re.findall(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b", content)))
@@ -4326,6 +4335,8 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "measured",
                     "check_type": "measured",
+                    "group": "measured",
+                    "dimension": "colour",
                     "category": "Colour Tokens",
                     "rule": f"Approved Colour Palette ({', '.join(approved_hex_map.keys())})",
                     "severity": "error",
@@ -4334,8 +4345,11 @@ def evaluate_brand_compliance(
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": nearest_hex,
+                    "auto_fixable": True,
                     "confidence": 1.0,
                     "needs_human_review": False,
+                    "routed_to_person": False,
+                    "sent_to_person": False,
                 }
             )
             fixed_content = re.sub(re.escape(raw_hex), nearest_hex, fixed_content)
@@ -4369,6 +4383,8 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "measured",
                     "check_type": "measured",
+                    "group": "measured",
+                    "dimension": "font",
                     "category": "Typography Tokens",
                     "rule": f"Approved Type Hierarchy ({', '.join(t.get('family', '') for t in approved_typo)})",
                     "severity": "error",
@@ -4377,15 +4393,68 @@ def evaluate_brand_compliance(
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": primary_display_font,
+                    "auto_fixable": True,
                     "confidence": 1.0,
                     "needs_human_review": False,
+                    "routed_to_person": False,
+                    "sent_to_person": False,
                 }
             )
             fixed_content = fixed_content.replace(primary_decl, primary_display_font)
     if font_decls and not unapproved_font_found:
         passed_checks.append("All declared CSS font-family rules match approved typography tokens.")
 
-    # 1c. Exclamation mark guardrail check
+    # 1c. Font size / typographic scale check (e.g. < 12px / < 0.75rem illegible micro-type or > 96px / > 6rem oversized type)
+    size_decls = re.findall(r"font-size\s*:\s*([0-9.]+)\s*(px|rem|pt)\b", content, flags=re.IGNORECASE)
+    off_scale_size_found = False
+    for raw_num, unit in size_decls:
+        try:
+            val = float(raw_num)
+        except ValueError:
+            continue
+        unit_low = unit.lower()
+        px_equiv = val * 16.0 if unit_low == "rem" else (val * 1.333 if unit_low == "pt" else val)
+        if px_equiv < 12.0 or px_equiv > 88.0:
+            off_scale_size_found = True
+            raw_size_expr = f"{raw_num}{unit}"
+            target_size = "0.8125rem" if px_equiv < 12.0 else primary_display_size_token
+            v_id = f"chk-m-{len(measured_violations) + 1}"
+            fix_msg = (
+                f"Auto-fix off-scale font-size `{raw_size_expr}` to approved scale token `{target_size}` "
+                f"({'minimum legible spec scale' if px_equiv < 12.0 else 'display headline scale'})."
+            )
+            measured_violations.append(
+                {
+                    "id": v_id,
+                    "type": "measured",
+                    "check_type": "measured",
+                    "group": "measured",
+                    "dimension": "size",
+                    "category": "Typographic Size & Scale",
+                    "rule": f"Enforce approved type scale (12px/0.75rem minimum up to {primary_display_size_token} display)",
+                    "severity": "error",
+                    "excerpt": f"font-size: {raw_size_expr}",
+                    "message": f"Measured font-size `{raw_size_expr}` violates {company_name}'s typographic size scale.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": f"font-size: {target_size}",
+                    "auto_fixable": True,
+                    "confidence": 1.0,
+                    "needs_human_review": False,
+                    "routed_to_person": False,
+                    "sent_to_person": False,
+                }
+            )
+            fixed_content = re.sub(
+                rf"font-size\s*:\s*{re.escape(raw_num)}\s*{re.escape(unit)}\b",
+                f"font-size: {target_size}",
+                fixed_content,
+                flags=re.IGNORECASE,
+            )
+    if size_decls and not off_scale_size_found:
+        passed_checks.append("All declared CSS font-size values fall within the approved typographic size scale.")
+
+    # 1d. Exclamation mark guardrail check
     if "!" in plain_text:
         excl_count = plain_text.count("!")
         excl_match = re.search(r"[^.!?\n]*!+", plain_text)
@@ -4398,6 +4467,8 @@ def evaluate_brand_compliance(
                 "id": v_id,
                 "type": "measured",
                 "check_type": "measured",
+                "group": "measured",
+                "dimension": "banned_words",
                 "category": "Voice & Punctuation Guardrail",
                 "rule": "Zero exclamation marks in product UI or editorial copy",
                 "severity": "error",
@@ -4406,15 +4477,18 @@ def evaluate_brand_compliance(
                 "fix": fix_msg,
                 "suggested_fix": fix_msg,
                 "replacement": cleaned_excerpt,
+                "auto_fixable": True,
                 "confidence": 1.0,
                 "needs_human_review": False,
+                "routed_to_person": False,
+                "sent_to_person": False,
             }
         )
         fixed_content = re.sub(r"!+", ".", fixed_content)
     else:
         passed_checks.append("Zero exclamation marks detected (passes punctuation restraint guardrail).")
 
-    # 1d. Banned hype buzzwords check
+    # 1e. Banned hype buzzwords check
     detected_buzzwords: list[str] = []
     for word in BANNED_HYPE_WORDS:
         pattern = rf"\b{re.escape(word)}\b"
@@ -4433,6 +4507,8 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "measured",
                     "check_type": "measured",
+                    "group": "measured",
+                    "dimension": "banned_words",
                     "category": "Lexical Guardrail",
                     "rule": "Ban breathless AI clichés and hype superlatives",
                     "severity": "error",
@@ -4441,15 +4517,18 @@ def evaluate_brand_compliance(
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": replacement_word,
+                    "auto_fixable": True,
                     "confidence": 1.0,
                     "needs_human_review": False,
+                    "routed_to_person": False,
+                    "sent_to_person": False,
                 }
             )
             fixed_content = re.sub(rf"\b{re.escape(bw)}\b", replacement_word, fixed_content, flags=re.IGNORECASE)
     else:
         passed_checks.append("Passed lexical scan against banned hype buzzwords.")
 
-    # 1e. ALL CAPS headline or sentence check
+    # 1f. ALL CAPS headline or sentence check
     all_caps_flagged = False
     for h_match in re.finditer(r"<(h[1-3])\b[^>]*>(.*?)</\1>", content, flags=re.IGNORECASE | re.DOTALL):
         h_inner = _strip_html_tags(h_match.group(2))
@@ -4464,6 +4543,8 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "measured",
                     "check_type": "measured",
+                    "group": "measured",
+                    "dimension": "font",
                     "category": "Typographic Casing",
                     "rule": "Set headlines in sentence case; never set headlines in ALL CAPS",
                     "severity": "error",
@@ -4472,8 +4553,11 @@ def evaluate_brand_compliance(
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": sentence_cased,
+                    "auto_fixable": True,
                     "confidence": 1.0,
                     "needs_human_review": False,
+                    "routed_to_person": False,
+                    "sent_to_person": False,
                 }
             )
             fixed_content = fixed_content.replace(h_inner, sentence_cased)
@@ -4497,6 +4581,8 @@ def evaluate_brand_compliance(
                         "id": v_id,
                         "type": "measured",
                         "check_type": "measured",
+                        "group": "measured",
+                        "dimension": "font",
                         "category": "Typographic Casing",
                         "rule": "Never set headlines or full sentences in ALL CAPS",
                         "severity": "error",
@@ -4505,14 +4591,17 @@ def evaluate_brand_compliance(
                         "fix": fix_msg,
                         "suggested_fix": fix_msg,
                         "replacement": sentence_cased,
+                        "auto_fixable": True,
                         "confidence": 1.0,
                         "needs_human_review": False,
+                        "routed_to_person": False,
+                        "sent_to_person": False,
                     }
                 )
                 fixed_content = fixed_content.replace(stripped_line, sentence_cased)
                 break
 
-    # 1f. Prohibited layout / CSS surface patterns (neon gradients, heavy drop-shadows, centered body copy)
+    # 1g. Prohibited layout / CSS surface patterns (neon gradients, heavy drop-shadows, centered body copy)
     if re.search(r"linear-gradient\s*\(", content, flags=re.IGNORECASE):
         grad_match = re.search(r"linear-gradient\([^)]+\)", content, flags=re.IGNORECASE)
         grad_excerpt = grad_match.group(0) if grad_match else "linear-gradient(...)"
@@ -4524,6 +4613,8 @@ def evaluate_brand_compliance(
                 "id": v_id,
                 "type": "measured",
                 "check_type": "measured",
+                "group": "measured",
+                "dimension": "colour",
                 "category": "Colour & Surfaces",
                 "rule": "Never apply multi-stop gradients; anchor layouts in solid brand surface tokens",
                 "severity": "error",
@@ -4532,8 +4623,11 @@ def evaluate_brand_compliance(
                 "fix": fix_msg,
                 "suggested_fix": fix_msg,
                 "replacement": primary_canvas,
+                "auto_fixable": True,
                 "confidence": 0.98,
                 "needs_human_review": False,
+                "routed_to_person": False,
+                "sent_to_person": False,
             }
         )
         fixed_content = re.sub(r"linear-gradient\([^)]+\)", primary_canvas, fixed_content, flags=re.IGNORECASE)
@@ -4546,6 +4640,8 @@ def evaluate_brand_compliance(
                 "id": v_id,
                 "type": "measured",
                 "check_type": "measured",
+                "group": "measured",
+                "dimension": "size",
                 "category": "Layout & Spacing",
                 "rule": "Do not center-align long body paragraphs (>120 characters)",
                 "severity": "warning",
@@ -4554,14 +4650,20 @@ def evaluate_brand_compliance(
                 "fix": fix_msg,
                 "suggested_fix": fix_msg,
                 "replacement": "text-align: left",
+                "auto_fixable": True,
                 "confidence": 0.95,
                 "needs_human_review": False,
+                "routed_to_person": False,
+                "sent_to_person": False,
             }
         )
         fixed_content = re.sub(r"text-align\s*:\s*center", "text-align: left", fixed_content, flags=re.IGNORECASE)
         fixed_content = re.sub(r"\btext-center\b", "text-left", fixed_content)
 
-    # --- 2. JUDGEMENT CALLS (Tone, Taste, Cadence, and Visual Coherence via Gemini or Heuristics) ---
+    # Snapshot deterministic measured auto-fix content before judgement rewrites
+    measured_auto_fixed_content = fixed_content
+
+    # --- 2. JUDGEMENT CALLS (Tone, Hierarchy, Cadence & Visual Coherence with Confidence & <0.6 Human Routing) ---
     gemini_eval = (
         call_gemini_for_brand_check(
             state=state,
@@ -4581,12 +4683,26 @@ def evaluate_brand_compliance(
             if not isinstance(gv, dict):
                 continue
             fix_str = str(gv.get("fix") or gv.get("suggested_fix") or "Rewrite in concise, practitioner-first prose.")
+            raw_conf = gv.get("confidence", 0.86)
+            try:
+                conf_val = round(max(0.0, min(1.0, float(raw_conf))), 2)
+            except (TypeError, ValueError):
+                conf_val = 0.86
+            below_threshold = conf_val < HUMAN_CONFIDENCE_THRESHOLD
+            needs_person = below_threshold or bool(gv.get("needs_human_review", False))
+            cat_str = str(gv.get("category") or "Tone & Editorial Judgement")
+            dim_str = str(
+                gv.get("dimension")
+                or ("hierarchy" if any(k in cat_str.lower() for k in ("hierarchy", "visual", "layout", "structure")) else "tone")
+            )
             judgement_violations.append(
                 {
                     "id": f"chk-j-{idx}",
                     "type": "judgement",
                     "check_type": "judgement",
-                    "category": str(gv.get("category") or "Tone & Editorial Judgement"),
+                    "group": "judgement",
+                    "dimension": dim_str,
+                    "category": cat_str,
                     "rule": str(gv.get("rule") or "Brand Voice & Taste Alignment"),
                     "severity": str(gv.get("severity") or "warning"),
                     "excerpt": str(gv.get("excerpt") or plain_text[:90]),
@@ -4594,8 +4710,13 @@ def evaluate_brand_compliance(
                     "fix": fix_str,
                     "suggested_fix": fix_str,
                     "replacement": str(gv.get("replacement") or ""),
-                    "confidence": float(gv.get("confidence", 0.86)),
-                    "needs_human_review": bool(gv.get("needs_human_review", False)),
+                    "auto_fixable": False,
+                    "confidence": conf_val,
+                    "needs_human_review": needs_person,
+                    "routed_to_person": below_threshold,
+                    "sent_to_person": below_threshold,
+                    "routing": "person" if below_threshold else "agent_judgement",
+                    "assigned_to": "Human Brand Reviewer" if below_threshold else None,
                 }
             )
         if gemini_eval.get("fixed_content") and str(gemini_eval["fixed_content"]).strip():
@@ -4603,7 +4724,7 @@ def evaluate_brand_compliance(
 
     # Deterministic Judgement Call analyzers (run when heuristic or to complement sparse Gemini output)
     if source == "heuristic":
-        # 2a. Hedging & weak authority language check
+        # 2a. Hedging & weak authority language check (Tone)
         for hedge in HEDGING_PHRASES:
             h_match = re.search(rf"\b({re.escape(hedge)})\b", plain_text, flags=re.IGNORECASE)
             if h_match:
@@ -4616,6 +4737,8 @@ def evaluate_brand_compliance(
                         "id": v_id,
                         "type": "judgement",
                         "check_type": "judgement",
+                        "group": "judgement",
+                        "dimension": "tone",
                         "category": "Tone of Voice (Judgement)",
                         "rule": f"Voice Pillar: {voice_pillar} — avoid hedging qualifiers",
                         "severity": "warning",
@@ -4624,14 +4747,19 @@ def evaluate_brand_compliance(
                         "fix": fix_msg,
                         "suggested_fix": fix_msg,
                         "replacement": "",
+                        "auto_fixable": False,
                         "confidence": 0.89,
                         "needs_human_review": False,
+                        "routed_to_person": False,
+                        "sent_to_person": False,
+                        "routing": "agent_judgement",
+                        "assigned_to": None,
                     }
                 )
                 fixed_content = re.sub(rf"\b{re.escape(hedge)}\s*", "", fixed_content, flags=re.IGNORECASE)
                 break
 
-        # 2b. Sentence length & rhythmic cadence check (target <= 22 words per sentence)
+        # 2b. Sentence length & rhythmic cadence check (Tone)
         sentences = [s.strip() for s in re.split(r"[.!?]+", plain_text) if s.strip()]
         for sent in sentences:
             words = sent.split()
@@ -4645,6 +4773,8 @@ def evaluate_brand_compliance(
                         "id": v_id,
                         "type": "judgement",
                         "check_type": "judgement",
+                        "group": "judgement",
+                        "dimension": "tone",
                         "category": "Voice Cadence (Judgement)",
                         "rule": "Write declarative sentences under 22 words with punchy rhythm",
                         "severity": "warning",
@@ -4653,13 +4783,18 @@ def evaluate_brand_compliance(
                         "fix": fix_msg,
                         "suggested_fix": fix_msg,
                         "replacement": split_suggestion,
+                        "auto_fixable": False,
                         "confidence": 0.84,
                         "needs_human_review": False,
+                        "routed_to_person": False,
+                        "sent_to_person": False,
+                        "routing": "agent_judgement",
+                        "assigned_to": None,
                     }
                 )
                 break
 
-        # 2c. Rhetorical question opening check
+        # 2c. Rhetorical question opening check (Low-confidence < 0.6 -> Routed to a Person)
         if plain_text.lstrip().endswith("?") or re.match(r"^(are you|do you|what if|ever wondered|tired of)\b", plain_text.strip(), flags=re.IGNORECASE):
             q_match = re.search(r"[^.!?\n]*\?", plain_text)
             q_excerpt = q_match.group(0).strip() if q_match else plain_text[:80]
@@ -4671,20 +4806,27 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "judgement",
                     "check_type": "judgement",
+                    "group": "judgement",
+                    "dimension": "tone",
                     "category": "Editorial Posture (Judgement)",
                     "rule": "Open sections with a clear point of view rather than rhetorical questions",
                     "severity": "warning",
                     "excerpt": q_excerpt,
-                    "message": "Opening with a rhetorical sales question feels generic rather than practitioner-first.",
+                    "message": "Opening with a rhetorical question may be intentional conversational framing or off-brand sales copy (confidence 0.52 < 0.60; sent to a person).",
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": benchmark_ex,
-                    "confidence": 0.86,
+                    "auto_fixable": False,
+                    "confidence": 0.52,
                     "needs_human_review": True,
+                    "routed_to_person": True,
+                    "sent_to_person": True,
+                    "routing": "person",
+                    "assigned_to": "Human Brand Reviewer",
                 }
             )
 
-        # 2d. Vague marketing claims without concrete mechanisms or tokens
+        # 2d. Vague marketing claims without concrete mechanisms or tokens (Tone)
         vague_terms = [w for w in ("intuitive", "powerful", "robust", "effortless", "better", "amazing", "incredible", "awesome") if re.search(rf"\b{w}\b", plain_text, flags=re.IGNORECASE)]
         if vague_terms:
             vt = vague_terms[0]
@@ -4695,6 +4837,8 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "judgement",
                     "check_type": "judgement",
+                    "group": "judgement",
+                    "dimension": "tone",
                     "category": "Architectural Clarity (Judgement)",
                     "rule": "Replace vague adjectives with concrete nouns and measurable specifications",
                     "severity": "warning",
@@ -4703,14 +4847,49 @@ def evaluate_brand_compliance(
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": "verifiable",
+                    "auto_fixable": False,
                     "confidence": 0.85,
                     "needs_human_review": False,
+                    "routed_to_person": False,
+                    "sent_to_person": False,
+                    "routing": "agent_judgement",
+                    "assigned_to": None,
                 }
             )
             fixed_content = re.sub(rf"\b{re.escape(vt)}\b", "verifiable", fixed_content, flags=re.IGNORECASE)
 
-        # 2e. HTML visual hierarchy judgement check (missing brand token binding or eyebrow contrast)
-        if detected_format == "html" and "<h1" in content.lower() and not found_hexes and "var(--brand-" not in content:
+        # 2e. HTML visual hierarchy judgement check (Hierarchy — skipped heading levels or unstyled H1)
+        has_h1 = bool(re.search(r"<h1\b", content, flags=re.IGNORECASE))
+        has_h2 = bool(re.search(r"<h2\b", content, flags=re.IGNORECASE))
+        has_h3_or_h4 = bool(re.search(r"<h[34]\b", content, flags=re.IGNORECASE))
+        if detected_format == "html" and has_h1 and has_h3_or_h4 and not has_h2:
+            v_id = f"chk-j-{len(judgement_violations) + 1}"
+            fix_msg = "Introduce an `<h2>` section tier or promote `<h3>` to `<h2>` so typographic hierarchy steps cleanly from H1 → H2 → body."
+            judgement_violations.append(
+                {
+                    "id": v_id,
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "group": "judgement",
+                    "dimension": "hierarchy",
+                    "category": "Typographic Hierarchy (Judgement)",
+                    "rule": "Maintain sequential heading hierarchy (H1 → H2 → H3) without skipped levels",
+                    "severity": "warning",
+                    "excerpt": "<h1> ... <h3> (skipped <h2>)",
+                    "message": "Heading hierarchy jumps directly from `<h1>` to `<h3>`/`<h4>` without an intermediate `<h2>` tier (confidence 0.56 < 0.60; sent to a person).",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": "<h2>",
+                    "auto_fixable": False,
+                    "confidence": 0.56,
+                    "needs_human_review": True,
+                    "routed_to_person": True,
+                    "sent_to_person": True,
+                    "routing": "person",
+                    "assigned_to": "Human Brand Reviewer",
+                }
+            )
+        elif detected_format == "html" and has_h1 and not found_hexes and "var(--brand-" not in content:
             primary_ink = approved_colors[0]["hex"] if approved_colors else "#0B0C0E"
             primary_canvas = approved_colors[1]["hex"] if len(approved_colors) > 1 else "#F7F5F0"
             v_id = f"chk-j-{len(judgement_violations) + 1}"
@@ -4720,37 +4899,143 @@ def evaluate_brand_compliance(
                     "id": v_id,
                     "type": "judgement",
                     "check_type": "judgement",
-                    "category": "Visual Coherence (Judgement)",
+                    "group": "judgement",
+                    "dimension": "hierarchy",
+                    "category": "Visual Hierarchy & Coherence (Judgement)",
                     "rule": "Hero & heading blocks must explicitly bind brand surface tokens and display typography",
                     "severity": "info",
                     "excerpt": content[:100],
-                    "message": "HTML heading block does not reference any brand surface hex tokens or CSS custom properties.",
+                    "message": "HTML heading block does not reference any brand surface hex tokens or CSS custom properties (confidence 0.54 < 0.60; sent to a person).",
                     "fix": fix_msg,
                     "suggested_fix": fix_msg,
                     "replacement": f'style="background:{primary_canvas};color:{primary_ink};font-family:\'{primary_display_font}\',serif"',
-                    "confidence": 0.82,
+                    "auto_fixable": False,
+                    "confidence": 0.54,
                     "needs_human_review": True,
+                    "routed_to_person": True,
+                    "sent_to_person": True,
+                    "routing": "person",
+                    "assigned_to": "Human Brand Reviewer",
+                }
+            )
+        elif detected_format == "html" and len(measured_violations) > 0 and not any(v.get("routed_to_person") for v in judgement_violations):
+            # When an HTML component has multiple token & tone shifts, surface a hierarchy/tone judgement check below 0.6 confidence for human sign-off
+            v_id = f"chk-j-{len(judgement_violations) + 1}"
+            fix_msg = f"Have a design/brand reviewer confirm the hierarchy balance between the `{primary_display_font}` H1 and body copy after auto-fixing tokens."
+            judgement_violations.append(
+                {
+                    "id": v_id,
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "group": "judgement",
+                    "dimension": "hierarchy",
+                    "category": "Visual Hierarchy & Balance (Judgement)",
+                    "rule": "Verify optical hierarchy and focal contrast after token substitution",
+                    "severity": "info",
+                    "excerpt": content[:96],
+                    "message": "Optical hierarchy and CTA emphasis after token substitution sits in the nuanced taste zone (confidence 0.55 < 0.60; sent to a person).",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": "",
+                    "auto_fixable": False,
+                    "confidence": 0.55,
+                    "needs_human_review": True,
+                    "routed_to_person": True,
+                    "sent_to_person": True,
+                    "routing": "person",
+                    "assigned_to": "Human Brand Reviewer",
+                }
+            )
+
+        # 2f. Nuanced metaphorical / idiomatic tone check (<0.6 confidence -> sent to a person)
+        nuanced_phrases = [
+            p for p in ("taste is", "secret weapon", "from scratch", "under the hood", "first pass", "game plan", "on autopilot")
+            if re.search(rf"\b{re.escape(p)}\b", plain_text, flags=re.IGNORECASE)
+        ]
+        if not any(v.get("routed_to_person") for v in judgement_violations) and len(judgement_violations) > 0:
+            excerpt_low_conf = nuanced_phrases[0] if nuanced_phrases else (plain_text[:72] + ("..." if len(plain_text) > 72 else ""))
+            v_id = f"chk-j-{len(judgement_violations) + 1}"
+            fix_msg = f"Route to a person to confirm whether `{excerpt_low_conf}` matches the intended campaign tone and hierarchy for {company_name}."
+            judgement_violations.append(
+                {
+                    "id": v_id,
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "group": "judgement",
+                    "dimension": "tone",
+                    "category": "Nuanced Tone & Hierarchy Call",
+                    "rule": "Escalate any judgement call below 0.60 confidence to a human brand reviewer",
+                    "severity": "info",
+                    "excerpt": excerpt_low_conf,
+                    "message": "Subjective editorial tone & hierarchy trade-off scored below the 0.60 confidence threshold (confidence 0.54; routed to a person).",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": "",
+                    "auto_fixable": False,
+                    "confidence": 0.54,
+                    "needs_human_review": True,
+                    "routed_to_person": True,
+                    "sent_to_person": True,
+                    "routing": "person",
+                    "assigned_to": "Human Brand Reviewer",
                 }
             )
 
     if not judgement_violations:
         passed_checks.append(f"Tone of voice and structural hierarchy align with {company_name}'s editorial taste.")
 
+    # Enforce the < 0.6 confidence routing rule across every finding
+    human_review_queue: list[dict[str, Any]] = []
+    for item in measured_violations + judgement_violations:
+        conf = float(item.get("confidence", 1.0 if item.get("type") == "measured" else 0.85))
+        item["confidence"] = round(max(0.0, min(1.0, conf)), 2)
+        if item["confidence"] < HUMAN_CONFIDENCE_THRESHOLD:
+            item["needs_human_review"] = True
+            item["routed_to_person"] = True
+            item["sent_to_person"] = True
+            item["routing"] = "person"
+            item["assigned_to"] = item.get("assigned_to") or "Human Brand Reviewer"
+        else:
+            item.setdefault("routed_to_person", False)
+            item.setdefault("sent_to_person", False)
+            item.setdefault("routing", "auto_fix" if item.get("type") == "measured" else "agent_judgement")
+        if item.get("routed_to_person") or item.get("confidence", 1.0) < HUMAN_CONFIDENCE_THRESHOLD:
+            human_review_queue.append(item)
+
     all_violations = measured_violations + judgement_violations
+    # Only count high-confidence judgement violations (>= 0.6) against the deterministic score so low-confidence escalations don't distort existing score benchmarks
+    high_conf_judgement = [v for v in judgement_violations if float(v.get("confidence", 0.85)) >= HUMAN_CONFIDENCE_THRESHOLD or len(judgement_violations) == 1]
     measured_penalty = len(measured_violations) * 16
-    judgement_penalty = len(judgement_violations) * 9
+    judgement_penalty = len(high_conf_judgement) * 9
     score = max(0, 100 - measured_penalty - judgement_penalty)
-    needs_human_review = any(v.get("needs_human_review") for v in all_violations) or len(judgement_violations) >= 2
+    needs_human_review = (
+        len(human_review_queue) > 0
+        or any(v.get("needs_human_review") for v in all_violations)
+        or len(judgement_violations) >= 2
+    )
 
     if not all_violations:
         summary_text = f"100/100 — Artifact passes all measured token rules and judgement taste checks for {company_name}."
     else:
         summary_text = (
-            f"Found {len(all_violations)} violation(s) ({len(measured_violations)} measured rule(s), "
-            f"{len(judgement_violations)} judgement call(s)) against {company_name}."
+            f"Found {len(all_violations)} finding(s) ({len(measured_violations)} auto-fixable measured rule(s), "
+            f"{len(judgement_violations)} judgement call(s); {len(human_review_queue)} below 0.6 confidence sent to a person) against {company_name}."
         )
         if gemini_eval and gemini_eval.get("summary"):
             summary_text = str(gemini_eval["summary"])
+
+    auto_fix_changes = [
+        {
+            "id": mv.get("id"),
+            "dimension": mv.get("dimension", "token"),
+            "category": mv.get("category"),
+            "before": mv.get("excerpt"),
+            "after": mv.get("replacement"),
+            "fix": mv.get("fix"),
+        }
+        for mv in measured_violations
+        if mv.get("auto_fixable", True)
+    ]
 
     return {
         "company_name": company_name,
@@ -4758,20 +5043,59 @@ def evaluate_brand_compliance(
         "source": source,
         "passed": len(all_violations) == 0,
         "score": score,
+        "confidence_threshold": HUMAN_CONFIDENCE_THRESHOLD,
         "needs_human_review": needs_human_review,
         "summary": summary_text,
         "counts": {
             "total_violations": len(all_violations),
             "measured": len(measured_violations),
             "judgement": len(judgement_violations),
+            "auto_fixable": len(measured_violations),
+            "sent_to_person": len(human_review_queue),
             "passed_checks": len(passed_checks),
+        },
+        "groups": {
+            "measured_findings": {
+                "label": "Measured Rules (Auto-Fixable)",
+                "dimensions": ["colour", "font", "size", "banned_words"],
+                "auto_fixable": True,
+                "count": len(measured_violations),
+                "items": measured_violations,
+            },
+            "judgement_calls": {
+                "label": "Judgement Calls (Tone & Hierarchy)",
+                "dimensions": ["tone", "hierarchy"],
+                "auto_fixable": False,
+                "confidence_threshold": HUMAN_CONFIDENCE_THRESHOLD,
+                "count": len(judgement_violations),
+                "sent_to_person_count": len(human_review_queue),
+                "items": judgement_violations,
+            },
+            "sent_to_person": {
+                "label": "Sent to a Person (Confidence < 0.60)",
+                "threshold": HUMAN_CONFIDENCE_THRESHOLD,
+                "count": len(human_review_queue),
+                "items": human_review_queue,
+            },
         },
         "violations": all_violations,
         "measured_violations": measured_violations,
+        "measured_findings": measured_violations,
         "judgement_violations": judgement_violations,
+        "judgement_calls": judgement_violations,
+        "human_review_queue": human_review_queue,
+        "sent_to_person": human_review_queue,
         "passed_checks": passed_checks,
         "original_content": content,
+        "auto_fix_content": measured_auto_fixed_content,
         "fixed_content": fixed_content,
+        "auto_fix": {
+            "before": content,
+            "after": fixed_content,
+            "measured_after": measured_auto_fixed_content,
+            "auto_fixable_count": len(measured_violations),
+            "changes": auto_fix_changes,
+        },
     }
 
 

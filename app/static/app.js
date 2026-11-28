@@ -1515,23 +1515,45 @@
   }
 
   /* Proof sheet violation card:
-     - Magenta for violations
-     - Yellow highlighter on the offending text (excerpt)
-     - Monospace black ink code block for concrete fix */
+     - Measured Rules (colour, font, size, banned words): labeled AUTO-FIXABLE
+     - Judgement Calls (tone, hierarchy): shows Confidence score and routes < 0.60 to a person
+     - Magenta for violations, Yellow highlighter on offending text, Monospace black ink code block for concrete fix */
   function renderViolationCardHtml(v) {
     const isMeasured = v.type === "measured";
     const typeLabel = isMeasured ? "MEASURED RULE" : "JUDGEMENT CALL";
-    const humanTag = v.needs_human_review
-      ? `<span class="status-badge status-badge-proposed">Human Review</span>`
-      : "";
+    const dimLabel = v.dimension ? String(v.dimension).replace(/_/g, " ").toUpperCase() : "";
+    const rawConf = typeof v.confidence === "number" ? v.confidence : (isMeasured ? 1.0 : 0.85);
+    const confStr = rawConf.toFixed(2);
+    const isSentToPerson = Boolean(v.routed_to_person || v.sent_to_person || rawConf < 0.6);
+
+    const rightBadges = [];
+    if (isMeasured || v.auto_fixable) {
+      rightBadges.push(`<span class="status-badge status-badge-accepted">⚡ Auto-Fixable</span>`);
+    } else {
+      const confBadgeCls = rawConf < 0.6 ? "status-badge-rejected" : "status-badge-accepted";
+      rightBadges.push(
+        `<span class="status-badge ${confBadgeCls}" data-confidence="${escapeHtml(confStr)}">Confidence: ${escapeHtml(confStr)}</span>`
+      );
+    }
+    if (isSentToPerson) {
+      rightBadges.push(
+        `<span class="status-badge status-badge-proposed" data-routed-to="person">👤 Sent to a Person (&lt;0.60)</span>`
+      );
+    } else if (v.needs_human_review) {
+      rightBadges.push(`<span class="status-badge status-badge-proposed">Human Review</span>`);
+    }
+
     return `
-      <div class="proof-mark-violation space-y-2">
+      <div class="proof-mark-violation space-y-2" data-finding-type="${escapeHtml(v.type || "measured")}" data-sent-to-person="${isSentToPerson ? "true" : "false"}">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="proof-mark-pill-violation">${typeLabel}</span>
+            ${dimLabel ? `<span class="status-badge" style="background: var(--ink); color: var(--sheet);">${escapeHtml(dimLabel)}</span>` : ""}
             <span class="font-mono-code text-xs font-bold">${escapeHtml(v.category)}</span>
           </div>
-          ${humanTag}
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${rightBadges.join("")}
+          </div>
         </div>
         <p class="text-xs">${escapeHtml(v.message)}</p>
         ${
@@ -1540,10 +1562,36 @@
             : ""
         }
         <div class="code-proof-block text-xs">
-          <span style="color: var(--yellow); font-weight: 700; text-transform: uppercase;">Fix → </span>${escapeHtml(v.fix)}
+          <span style="color: var(--yellow); font-weight: 700; text-transform: uppercase;">${isMeasured ? "Auto-Fix → " : "Suggested Fix → "}</span>${escapeHtml(v.fix)}
         </div>
       </div>
     `;
+  }
+
+  function updateAutoFixBeforeAfterSlider(pctValue) {
+    const pct = Math.max(0, Math.min(100, Number(pctValue ?? 50)));
+    const sliderInput = document.getElementById("autoFixBeforeAfterSlider");
+    if (sliderInput && Number(sliderInput.value) !== pct) {
+      sliderInput.value = String(pct);
+    }
+    const overlay = document.getElementById("autoFixAfterOverlay");
+    if (overlay) {
+      overlay.style.width = `${pct}%`;
+    }
+    const divider = document.getElementById("autoFixSplitDivider");
+    if (divider) {
+      divider.style.left = `${pct}%`;
+    }
+    const badge = document.getElementById("autoFixSliderPctBadge");
+    if (badge) {
+      if (pct === 0) {
+        badge.textContent = "0% (Showing Before)";
+      } else if (pct === 100) {
+        badge.textContent = "100% (Showing After Auto-Fix)";
+      } else {
+        badge.textContent = `${pct}% Split`;
+      }
+    }
   }
 
   function renderCheckResult(data) {
@@ -1563,9 +1611,20 @@
       sourceBadge.textContent = `ENGINE: ${(data.source || "heuristic").toUpperCase()} (${(data.format || "copy").toUpperCase()})`;
     }
 
+    const measuredList = data.measured_violations || data.measured_findings || [];
+    const judgementList = data.judgement_violations || data.judgement_calls || [];
+    const sentToPersonList =
+      data.sent_to_person ||
+      data.human_review_queue ||
+      judgementList.filter((v) => v.routed_to_person || v.sent_to_person || (typeof v.confidence === "number" && v.confidence < 0.6));
+
     const humanBadge = document.getElementById("checkHumanReviewBadge");
     if (humanBadge) {
-      if (data.needs_human_review) {
+      if (sentToPersonList.length > 0 || data.needs_human_review) {
+        humanBadge.textContent =
+          sentToPersonList.length > 0
+            ? `👤 ${sentToPersonList.length} Sent to a Person (<0.60 Confidence)`
+            : "⚠ Human Taste Review Recommended";
         humanBadge.classList.remove("hidden");
       } else {
         humanBadge.classList.add("hidden");
@@ -1577,19 +1636,16 @@
       summaryText.textContent = data.summary || "";
     }
 
-    const measuredList = data.measured_violations || [];
-    const judgementList = data.judgement_violations || [];
-
     const mBadge = document.getElementById("measuredCountBadge");
     if (mBadge) {
-      mBadge.textContent = `${measuredList.length} violation(s)`;
+      mBadge.textContent = `${measuredList.length} auto-fixable`;
       mBadge.className = measuredList.length > 0 ? "status-badge status-badge-rejected" : "status-badge status-badge-accepted";
     }
 
     const jBadge = document.getElementById("judgementCountBadge");
     if (jBadge) {
-      jBadge.textContent = `${judgementList.length} call(s)`;
-      jBadge.className = judgementList.length > 0 ? "status-badge status-badge-rejected" : "status-badge status-badge-accepted";
+      jBadge.textContent = `${judgementList.length} call(s) (${sentToPersonList.length} < 0.60)`;
+      jBadge.className = judgementList.length > 0 ? "status-badge status-badge-proposed" : "status-badge status-badge-accepted";
     }
 
     const mContainer = document.getElementById("measuredViolationsList");
@@ -1597,7 +1653,7 @@
       mContainer.innerHTML =
         measuredList.length > 0
           ? measuredList.map(renderViolationCardHtml).join("")
-          : `<div class="proof-mark-pass font-mono-code text-xs"><span class="proof-mark-pill-pass mr-2">PASS</span>All measured rules passed (hex palette, font families, casing, punctuation, lexical ban list).</div>`;
+          : `<div class="proof-mark-pass font-mono-code text-xs"><span class="proof-mark-pill-pass mr-2">PASS</span>All measured rules passed (colour, font, size, casing, punctuation, banned words).</div>`;
     }
 
     const jContainer = document.getElementById("judgementViolationsList");
@@ -1605,12 +1661,97 @@
       jContainer.innerHTML =
         judgementList.length > 0
           ? judgementList.map(renderViolationCardHtml).join("")
-          : `<div class="proof-mark-pass font-mono-code text-xs"><span class="proof-mark-pill-pass mr-2">PASS</span>All judgement calls aligned (editorial voice, cadence, authority, and token coherence).</div>`;
+          : `<div class="proof-mark-pass font-mono-code text-xs"><span class="proof-mark-pill-pass mr-2">PASS</span>All judgement calls aligned (tone of voice &amp; hierarchy confidence &ge; 0.60).</div>`;
     }
+
+    // Populate Sent to a Person (< 0.60 confidence) escalation tray
+    const personQueueBox = document.getElementById("sentToPersonQueueBox");
+    const personCountBadge = document.getElementById("sentToPersonCountBadge");
+    const personListEl = document.getElementById("sentToPersonList");
+    if (personQueueBox && personListEl) {
+      if (sentToPersonList.length > 0) {
+        personQueueBox.classList.remove("hidden");
+        if (personCountBadge) {
+          personCountBadge.textContent = `${sentToPersonList.length} sent to a person`;
+        }
+        personListEl.innerHTML = sentToPersonList
+          .map((item) => {
+            const cVal = typeof item.confidence === "number" ? item.confidence.toFixed(2) : "0.54";
+            return `
+              <div class="p-2.5 font-mono-code text-xs space-y-1" style="background: var(--sheet); border: var(--border-control);">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="font-bold">${escapeHtml(item.category || "Judgement Call")}</span>
+                  <span class="status-badge status-badge-rejected">Confidence ${escapeHtml(cVal)} &lt; 0.60 → Sent to Person</span>
+                </div>
+                <p class="text-xs">${escapeHtml(item.message)}</p>
+                ${item.excerpt ? `<div>Excerpt: <mark class="proof-highlighter">${escapeHtml(item.excerpt)}</mark></div>` : ""}
+              </div>
+            `;
+          })
+          .join("");
+      } else {
+        personQueueBox.classList.add("hidden");
+        personListEl.innerHTML = "";
+      }
+    }
+
+    // Populate Before / After Auto-Fix Slider
+    const beforeContent = (data.auto_fix && data.auto_fix.before) || data.original_content || "";
+    const afterContent = (data.auto_fix && data.auto_fix.after) || data.fixed_content || data.auto_fix_content || beforeContent;
+    const autoFixChanges = (data.auto_fix && data.auto_fix.changes) || [];
+
+    const autoFixCountPill = document.getElementById("autoFixCountPill");
+    if (autoFixCountPill) {
+      const count = autoFixChanges.length || measuredList.length;
+      autoFixCountPill.textContent = `${count} auto-fix${count === 1 ? "" : "es"} applied`;
+    }
+
+    const beforePre = document.getElementById("checkBeforeOutputPre");
+    if (beforePre) {
+      beforePre.textContent = beforeContent;
+    }
+
+    const afterSliderPre = document.getElementById("checkAfterSliderPre");
+    if (afterSliderPre) {
+      afterSliderPre.textContent = afterContent;
+    }
+
+    const beforeVisual = document.getElementById("autoFixBeforeVisual");
+    if (beforeVisual) {
+      if (measuredList.length > 0) {
+        beforeVisual.innerHTML =
+          `<span class="proof-meta-kicker proof-meta-kicker--magenta mr-1.5">Flagged tokens:</span>` +
+          measuredList
+            .map((mv) => `<mark class="proof-highlighter mr-1">${escapeHtml(mv.excerpt || mv.category)}</mark>`)
+            .join(" ");
+      } else {
+        beforeVisual.textContent = "No measured token violations in original input.";
+      }
+    }
+
+    const afterVisual = document.getElementById("autoFixAfterVisual");
+    if (afterVisual) {
+      if (measuredList.length > 0) {
+        afterVisual.innerHTML =
+          `<span class="proof-meta-kicker proof-meta-kicker--pass mr-1.5">Auto-fixed tokens:</span>` +
+          measuredList
+            .map(
+              (mv) =>
+                `<span class="status-badge status-badge-accepted mr-1">${escapeHtml(
+                  mv.replacement || mv.dimension || "Fixed"
+                )}</span>`
+            )
+            .join(" ");
+      } else {
+        afterVisual.textContent = "All measured tokens verified on-brand.";
+      }
+    }
+
+    updateAutoFixBeforeAfterSlider(50);
 
     const fixedPre = document.getElementById("checkFixedOutputPre");
     if (fixedPre) {
-      fixedPre.textContent = data.fixed_content || data.original_content || "";
+      fixedPre.textContent = afterContent;
     }
   }
 
@@ -2678,12 +2819,36 @@
     if (sampleBadHtmlBtn && checkContentInput) {
       sampleBadHtmlBtn.addEventListener("click", () => {
         checkContentInput.value =
-          '<section style="background: linear-gradient(90deg, #FF00FF, #00FFFF); color: #123456; font-family: Comic Sans MS, cursive;">\n' +
+          '<section style="background: linear-gradient(90deg, #FF00FF, #00FFFF); color: #123456; font-family: Comic Sans MS, cursive; font-size: 9px;">\n' +
           "  <h1>UNLEASH REVOLUTIONARY BRAND MAGIC!</h1>\n" +
+          "  <h3>Skipped H2 Hierarchy Subhead</h3>\n" +
           "  <p>We sort of think our intuitive platform will maybe help your team build better.</p>\n" +
           "</section>";
         if (checkFormatSelect) checkFormatSelect.value = "html";
       });
+    }
+
+    // QONTEXT-18: Interactive Before / After Auto-Fix Slider Events
+    const autoFixSliderInput = document.getElementById("autoFixBeforeAfterSlider");
+    if (autoFixSliderInput) {
+      autoFixSliderInput.addEventListener("input", (e) => {
+        updateAutoFixBeforeAfterSlider(Number(e.target.value));
+      });
+      autoFixSliderInput.addEventListener("change", (e) => {
+        updateAutoFixBeforeAfterSlider(Number(e.target.value));
+      });
+    }
+    const sliderSetBeforeBtn = document.getElementById("sliderSetBeforeBtn");
+    if (sliderSetBeforeBtn) {
+      sliderSetBeforeBtn.addEventListener("click", () => updateAutoFixBeforeAfterSlider(0));
+    }
+    const sliderSetSplitBtn = document.getElementById("sliderSetSplitBtn");
+    if (sliderSetSplitBtn) {
+      sliderSetSplitBtn.addEventListener("click", () => updateAutoFixBeforeAfterSlider(50));
+    }
+    const sliderSetAfterBtn = document.getElementById("sliderSetAfterBtn");
+    if (sliderSetAfterBtn) {
+      sliderSetAfterBtn.addEventListener("click", () => updateAutoFixBeforeAfterSlider(100));
     }
 
     const sampleCleanBtn = document.getElementById("sampleCleanBtn");
