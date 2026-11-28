@@ -1929,3 +1929,298 @@ def test_qontext_20_print_proofing_booth_design_spec(client: TestClient) -> None
     assert "proof-mark-violation" in js_text
     assert "proof-mark-pass" in js_text
     assert "proof-highlighter" in js_text
+
+
+def test_qontext_6_mcp_jsonrpc_tools_list_and_calls_and_api_brand_skill_md(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-6:
+    - GET /api/brand/skill.md returns the downloadable brand skill markdown with frontmatter and Content-Disposition.
+    - POST /mcp JSON-RPC endpoint handles initialize, tools/list, and tools/call for:
+      * get_brand_context
+      * get_tokens
+      * check_output (returning the exact same compliance result as POST /api/check).
+    """
+    # 1. GET /api/brand/skill.md returns downloadable skill markdown
+    skill_resp = client.get("/api/brand/skill.md")
+    assert skill_resp.status_code == 200
+    assert "text/markdown" in skill_resp.headers.get("content-type", "")
+    assert "qontext-skill.md" in skill_resp.headers.get("content-disposition", "")
+    skill_md = skill_resp.text
+    assert "name: qontext-brand-system" in skill_md
+    assert "brand_skill_md: GET /api/brand/skill.md" in skill_md
+    assert "mcp: POST /mcp" in skill_md
+    assert "get_brand_context" in skill_md
+    assert "get_tokens" in skill_md
+    assert "check_output" in skill_md
+    assert skill_md == client.get("/skill.md").text
+
+    # 2. GET /mcp discovery endpoint lists tools
+    mcp_get = client.get("/mcp")
+    assert mcp_get.status_code == 200
+    assert mcp_get.json()["endpoint"] == "/mcp"
+    assert mcp_get.json()["skill_endpoint"] == "/api/brand/skill.md"
+    assert [t["name"] for t in mcp_get.json()["tools"]] == [
+        "get_brand_context",
+        "get_tokens",
+        "check_output",
+    ]
+
+    # 3. POST /mcp initialize handshake
+    init_rpc = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest-agent", "version": "1.0.0"},
+            },
+        },
+    )
+    assert init_rpc.status_code == 200
+    init_body = init_rpc.json()
+    assert init_body["jsonrpc"] == "2.0"
+    assert init_body["id"] == 1
+    assert init_body["result"]["protocolVersion"] == "2024-11-05"
+    assert init_body["result"]["serverInfo"]["name"] == "qontext-brand-mcp"
+    assert "tools" in init_body["result"]["capabilities"]
+
+    # Notification notifications/initialized returns 202 Accepted with no body
+    notif_rpc = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+    )
+    assert notif_rpc.status_code == 202
+
+    # 4. POST /mcp tools/list returns get_brand_context, get_tokens, check_output
+    list_rpc = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": "list-1", "method": "tools/list", "params": {}},
+    )
+    assert list_rpc.status_code == 200
+    list_body = list_rpc.json()
+    assert list_body["jsonrpc"] == "2.0"
+    assert list_body["id"] == "list-1"
+    tools = list_body["result"]["tools"]
+    tool_names = [t["name"] for t in tools]
+    assert tool_names == ["get_brand_context", "get_tokens", "check_output"]
+    for t in tools:
+        assert t.get("description")
+        assert t.get("inputSchema", {}).get("type") == "object"
+
+    # 5. POST /mcp tools/call -> get_brand_context (full and filtered by section)
+    ctx_rpc = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "get_brand_context", "arguments": {}},
+        },
+    )
+    assert ctx_rpc.status_code == 200
+    ctx_result = ctx_rpc.json()["result"]
+    assert ctx_result["isError"] is False
+    parsed_ctx = json.loads(ctx_result["content"][0]["text"])
+    assert parsed_ctx["company_name"] == "Qontext"
+    assert len(parsed_ctx["logos"]) >= 1
+    assert len(parsed_ctx["colors"]) >= 1
+    assert len(parsed_ctx["typography"]) >= 1
+    assert len(parsed_ctx["voice"]) >= 1
+    assert len(parsed_ctx["examples"]) >= 1
+    assert len(parsed_ctx["rules"]) >= 1
+    assert "name: qontext-brand-system" in parsed_ctx["skill_md"]
+
+    # Section-filtered get_brand_context
+    ctx_sec_rpc = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "get_brand_context", "arguments": {"section": "voice"}},
+        },
+    )
+    assert ctx_sec_rpc.status_code == 200
+    sec_payload = ctx_sec_rpc.json()["result"]["structuredContent"]
+    assert sec_payload["section"] == "voice"
+    assert len(sec_payload["items"]) >= 1
+
+    # 6. POST /mcp tools/call -> get_tokens
+    tokens_rpc = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "get_tokens", "arguments": {"category": "all"}},
+        },
+    )
+    assert tokens_rpc.status_code == 200
+    tokens_res = tokens_rpc.json()["result"]
+    assert tokens_res["isError"] is False
+    tokens_data = json.loads(tokens_res["content"][0]["text"])
+    assert "--brand-obsidian-ink" in tokens_data["colors"]
+    assert "--font-display-headlines" in tokens_data["typography"]
+    assert ":root {" in tokens_data["css_variables"]
+
+    # Category-specific get_tokens ('colors')
+    colors_only_rpc = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "get_tokens", "arguments": {"category": "colors"}},
+        },
+    )
+    assert colors_only_rpc.status_code == 200
+    colors_only_data = colors_only_rpc.json()["result"]["structuredContent"]
+    assert "--brand-obsidian-ink" in colors_only_data["colors"]
+    assert "typography" not in colors_only_data
+
+    # 7. POST /mcp tools/call -> check_output matches POST /api/check
+    drifted_sample = (
+        '<div style="color: #FF00FF; font-family: Comic Sans MS;">'
+        "<h1>UNLEASH REVOLUTIONARY MAGIC!</h1>"
+        "<p>Maybe we sort of think our intuitive platform is better.</p>"
+        "</div>"
+    )
+    api_check_resp = client.post(
+        "/api/check",
+        json={"content": drifted_sample, "format": "html", "context": "Hero banner"},
+    )
+    assert api_check_resp.status_code == 200
+    expected_check = api_check_resp.json()
+
+    mcp_check_rpc = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "check_output",
+                "arguments": {"content": drifted_sample, "format": "html", "context": "Hero banner"},
+            },
+        },
+    )
+    assert mcp_check_rpc.status_code == 200
+    mcp_check_res = mcp_check_rpc.json()["result"]
+    assert mcp_check_res["isError"] is False
+    mcp_check_parsed = json.loads(mcp_check_res["content"][0]["text"])
+    assert mcp_check_parsed == expected_check
+    assert mcp_check_res["structuredContent"] == expected_check
+    assert mcp_check_res["passed"] == expected_check["passed"]
+    assert mcp_check_res["score"] == expected_check["score"]
+    assert mcp_check_res["measured_violations"] == expected_check["measured_violations"]
+    assert mcp_check_res["judgement_violations"] == expected_check["judgement_violations"]
+    assert mcp_check_res["fixed_content"] == expected_check["fixed_content"]
+
+    # Also verify check_output with mocked Gemini matches POST /api/check
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+
+    class DummyMCPGeminiCheckResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "judgement_violations": [
+                                                {
+                                                    "category": "Voice Alignment",
+                                                    "rule": "Architectural Clarity",
+                                                    "severity": "warning",
+                                                    "excerpt": "cool stuff",
+                                                    "message": "Too casual for Qontext.",
+                                                    "fix": "Use concrete design-system terminology.",
+                                                    "replacement": "verifiable tokens",
+                                                    "confidence": 0.91,
+                                                    "needs_human_review": False,
+                                                }
+                                            ],
+                                            "fixed_content": "Codify verifiable tokens for every agent.",
+                                            "summary": "1 judgement call refined via Gemini.",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            return DummyMCPGeminiCheckResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gemini_post)
+
+    api_gemini_check = client.post("/api/check", json={"content": "We build cool stuff"}).json()
+    mcp_gemini_check = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "check_output", "arguments": {"content": "We build cool stuff"}},
+        },
+    ).json()["result"]["structuredContent"]
+    assert mcp_gemini_check == api_gemini_check
+    assert mcp_gemini_check["source"] == "gemini"
+
+    # 8. Error handling on /mcp (unknown method, unknown tool, invalid arguments, parse error)
+    unknown_method = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 8, "method": "nonexistent/method"},
+    )
+    assert unknown_method.status_code == 200
+    assert unknown_method.json()["error"]["code"] == -32601
+
+    unknown_tool = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": "unknown_tool", "arguments": {}},
+        },
+    )
+    assert unknown_tool.status_code == 200
+    assert unknown_tool.json()["error"]["code"] == -32602
+
+    bad_tool_args = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "check_output", "arguments": {"content": "   "}},
+        },
+    )
+    assert bad_tool_args.status_code == 200
+    assert bad_tool_args.json()["error"]["code"] == -32602
+
+    invalid_json = client.post(
+        "/mcp",
+        content=b"{broken json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert invalid_json.status_code == 200
+    assert invalid_json.json()["error"]["code"] == -32700

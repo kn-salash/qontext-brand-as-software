@@ -914,6 +914,19 @@
     const out = document.getElementById("exportCodeOutput");
     if (activeExportTab === "markdown") {
       out.textContent = exportPayload.skill_md || exportPayload.agent_markdown || "";
+    } else if (activeExportTab === "mcp_config") {
+      out.textContent = JSON.stringify(
+        exportPayload.mcp_client_config || {
+          mcpServers: {
+            "qontext-brand": {
+              type: "http",
+              url: `${window.location.origin}/mcp`,
+            },
+          },
+        },
+        null,
+        2
+      );
     } else if (activeExportTab === "brand_json") {
       out.textContent = JSON.stringify(exportPayload.brand_json || exportPayload, null, 2);
     } else if (activeExportTab === "css") {

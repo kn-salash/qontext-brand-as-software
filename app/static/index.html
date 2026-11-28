@@ -378,11 +378,14 @@
             <h2 class="type-section text-2xl mt-0.5">Agent Endpoints &amp; Live Output Checker</h2>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
+            <a href="/api/brand/skill.md" download class="btn-cyan font-mono-code text-xs">
+              ⬇ GET /api/brand/skill.md
+            </a>
+            <a href="/mcp" target="_blank" rel="noopener" class="btn-proof font-mono-code text-xs">
+              POST /mcp (JSON-RPC) ↗
+            </a>
             <a href="/brand.json" target="_blank" rel="noopener" class="btn-proof font-mono-code text-xs">
               GET /brand.json ↗
-            </a>
-            <a href="/skill.md" target="_blank" rel="noopener" class="btn-proof font-mono-code text-xs">
-              GET /skill.md ↗
             </a>
           </div>
         </div>
@@ -643,7 +646,8 @@
       </div>
 
       <div class="flex items-center gap-2 mt-2 flex-wrap">
-        <button data-export-tab="markdown" type="button" class="export-tab-btn btn-cyan text-xs font-mono-code">GET /skill.md (Agent Skill)</button>
+        <button data-export-tab="markdown" type="button" class="export-tab-btn btn-cyan text-xs font-mono-code">GET /api/brand/skill.md (Skill)</button>
+        <button data-export-tab="mcp_config" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">POST /mcp (Client Config)</button>
         <button data-export-tab="brand_json" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">GET /brand.json (Structured JSON)</button>
         <button data-export-tab="css" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">CSS Custom Properties</button>
         <button data-export-tab="mcp" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">MCP JSON Resource</button>
@@ -653,9 +657,14 @@
 
       <div class="mt-4 pt-3 flex items-center justify-between gap-3 flex-wrap" style="border-top: var(--border-hair);">
         <span id="exportStatsLabel" class="font-mono-code text-xs" style="color: var(--graphite);"></span>
-        <button id="copyExportBtn" type="button" class="btn-ink font-mono-code text-xs">
-          Copy Payload to Clipboard
-        </button>
+        <div class="flex items-center gap-2 flex-wrap">
+          <a href="/api/brand/skill.md" download class="btn-cyan font-mono-code text-xs">
+            ⬇ Download skill.md
+          </a>
+          <button id="copyExportBtn" type="button" class="btn-ink font-mono-code text-xs">
+            Copy Payload to Clipboard
+          </button>
+        </div>
       </div>
     </div>
   </div>

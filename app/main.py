@@ -21,7 +21,7 @@ from urllib.parse import urljoin, urlparse
 import gradium
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -2101,7 +2101,10 @@ def build_brand_json_payload(state: dict[str, Any]) -> dict[str, Any]:
         "endpoints": {
             "brand_json": "/brand.json",
             "skill_md": "/skill.md",
+            "brand_skill_md": "/api/brand/skill.md",
+            "mcp": "/mcp",
             "check": "/check",
+            "api_check": "/api/check",
             "voice": "/api/voice",
             "voice_tts": "/api/voice/tts",
             "mcp_uri": f"qontext://brand/{brand_id}/system",
@@ -2143,7 +2146,13 @@ def build_skill_markdown(state: dict[str, Any]) -> str:
         "endpoints:",
         "  brand_json: GET /brand.json",
         "  skill_md: GET /skill.md",
+        "  brand_skill_md: GET /api/brand/skill.md",
+        "  mcp: POST /mcp",
         "  check: POST /check",
+        "mcp_tools:",
+        "  - get_brand_context",
+        "  - get_tokens",
+        "  - check_output",
         "---",
         "",
         f"# {company_name} — Agent Brand Skill (`skill.md`)",
@@ -2153,9 +2162,9 @@ def build_skill_markdown(state: dict[str, Any]) -> str:
         f"> **Canonical Source**: `{state.get('url', '')}`",
         "",
         "## Agent Workflow & Verification Protocol",
-        "1. **Read Tokens**: Pull live structured tokens from `GET /brand.json` or use the rules below.",
+        "1. **Read Tokens**: Call MCP tools `get_brand_context` / `get_tokens` at `POST /mcp`, pull live structured tokens from `GET /brand.json`, or use the rules below.",
         "2. **Generate Artifact**: Bind all colours, font families, logos, and copy strictly to approved tokens and voice pillars.",
-        "3. **Verify & Auto-Fix (`POST /check`)**: Before returning any copy or HTML to the user, send `{ \"content\": \"<your output>\" }` to `POST /check`.",
+        "3. **Verify & Auto-Fix (`POST /check` or MCP `check_output`)**: Before returning any copy or HTML to the user, send `{ \"content\": \"<your output>\" }` to `POST /check` (or `POST /api/check` / MCP tool `check_output`).",
         "   - **Measured Rules (`type: \"measured\"`)**: Deterministic checks (hex codes, font families, ALL-CAPS headings, banned buzzwords, exclamation marks, unapproved inline styles). Must have **0 violations**.",
         "   - **Judgement Calls (`type: \"judgement\"`)**: Nuanced taste evaluations (tone of voice cadence, visual hierarchy, hedging qualifiers, human-review flags). Apply suggested fixes or escalate when `needs_human_review` is true.",
         "",
@@ -2854,11 +2863,419 @@ def get_brand_json_export() -> dict[str, Any]:
 
 @app.get("/skill.md", response_class=PlainTextResponse)
 @app.get("/api/skill.md", response_class=PlainTextResponse)
+@app.get("/api/brand/skill.md", response_class=PlainTextResponse)
 def get_skill_markdown_export() -> PlainTextResponse:
     with STATE_LOCK:
         state = load_brand_state()
         md = build_skill_markdown(state)
-        return PlainTextResponse(content=md, media_type="text/markdown; charset=utf-8")
+        company_slug = re.sub(r"[^a-z0-9]+", "-", str(state.get("company_name", "brand")).lower()).strip("-") or "brand"
+        headers = {
+            "Content-Disposition": f'inline; filename="{company_slug}-skill.md"',
+        }
+        return PlainTextResponse(content=md, media_type="text/markdown; charset=utf-8", headers=headers)
+
+
+MCP_PROTOCOL_VERSION = "2024-11-05"
+
+MCP_TOOLS_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "get_brand_context",
+        "description": (
+            "Return the complete active brand context for AI agents, including company metadata, "
+            "logos, colour system, typography hierarchy, tone of voice pillars, exemplary work snippets, "
+            "do/don't guardrails, explicit agent_guidance on every item, and downloadable skill markdown."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "description": "Optional section filter: 'logos', 'colors', 'typography', 'voice', 'examples', or 'rules'.",
+                    "enum": ["logos", "colors", "typography", "voice", "examples", "rules"],
+                },
+                "include_skill_md": {
+                    "type": "boolean",
+                    "description": "Whether to embed the full skill.md markdown string in the response (default: true).",
+                    "default": True,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_tokens",
+        "description": (
+            "Return structured design tokens for the active brand: CSS custom properties (:root variables), "
+            "colour hex tokens with roles and agent guidance, and typography tokens with font families, weights, and scales."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "description": "Optional token category filter: 'all', 'colors', 'typography', or 'css'.",
+                    "enum": ["all", "colors", "typography", "css"],
+                    "default": "all",
+                }
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "check_output",
+        "description": (
+            "Evaluate a piece of copy or HTML against the active brand system (same result as POST /api/check). "
+            "Separates deterministic measured rule violations from nuanced judgement calls, returning concrete fixes and fixed_content."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "description": "Piece of copy or HTML to check against the active brand system.",
+                },
+                "format": {
+                    "type": "string",
+                    "description": "Input format hint: 'auto', 'copy', or 'html'.",
+                    "enum": ["auto", "copy", "html"],
+                    "default": "auto",
+                },
+                "context": {
+                    "type": "string",
+                    "description": "Optional artifact context (e.g. 'landing page hero', 'release note').",
+                },
+            },
+            "required": ["content"],
+            "additionalProperties": True,
+        },
+    },
+]
+
+
+def _jsonrpc_success(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": result,
+    }
+
+
+def _jsonrpc_error(req_id: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+    err: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = data
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": err,
+    }
+
+
+def _execute_mcp_tool(
+    tool_name: str,
+    arguments: dict[str, Any],
+    request: Request,
+) -> dict[str, Any]:
+    if tool_name == "get_brand_context":
+        sec_filter = arguments.get("section")
+        if sec_filter is not None and sec_filter not in VALID_SECTIONS:
+            raise ValueError(f"Invalid section '{sec_filter}'. Must be one of {sorted(VALID_SECTIONS)}")
+        include_md = bool(arguments.get("include_skill_md", True))
+        with STATE_LOCK:
+            state = load_brand_state()
+            brand_payload = build_brand_json_payload(state)
+            skill_md = build_skill_markdown(state) if include_md else None
+
+        if sec_filter:
+            payload: dict[str, Any] = {
+                "company_name": brand_payload["company_name"],
+                "url": brand_payload["url"],
+                "tagline": brand_payload["tagline"],
+                "summary": brand_payload["summary"],
+                "voice_id": brand_payload["voice_id"],
+                "section": sec_filter,
+                "items": brand_payload.get(sec_filter, []),
+            }
+        else:
+            payload = dict(brand_payload)
+            if include_md and skill_md is not None:
+                payload["skill_md"] = skill_md
+
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(payload, indent=2),
+                }
+            ],
+            "structuredContent": payload,
+            "isError": False,
+        }
+
+    if tool_name == "get_tokens":
+        category = str(arguments.get("category") or "all").strip().lower()
+        if category not in {"all", "colors", "typography", "css"}:
+            raise ValueError("Invalid category. Must be one of 'all', 'colors', 'typography', or 'css'.")
+        with STATE_LOCK:
+            state = load_brand_state()
+            brand_payload = build_brand_json_payload(state)
+        tokens_all = brand_payload["tokens"]
+        if category == "colors":
+            token_result: dict[str, Any] = {
+                "company_name": brand_payload["company_name"],
+                "colors": tokens_all["colors"],
+            }
+        elif category == "typography":
+            token_result = {
+                "company_name": brand_payload["company_name"],
+                "typography": tokens_all["typography"],
+            }
+        elif category == "css":
+            token_result = {
+                "company_name": brand_payload["company_name"],
+                "css_variables": tokens_all["css_variables"],
+            }
+        else:
+            token_result = {
+                "company_name": brand_payload["company_name"],
+                "url": brand_payload["url"],
+                "voice_id": brand_payload["voice_id"],
+                "colors": tokens_all["colors"],
+                "typography": tokens_all["typography"],
+                "css_variables": tokens_all["css_variables"],
+            }
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(token_result, indent=2),
+                }
+            ],
+            "structuredContent": token_result,
+            "isError": False,
+        }
+
+    if tool_name == "check_output":
+        check_req = BrandCheckRequest(**arguments)
+        _enforce_per_ip_rate_limit(_get_client_ip(request))
+        with STATE_LOCK:
+            state = copy.deepcopy(load_brand_state())
+        check_result = evaluate_brand_compliance(
+            state=state,
+            content=check_req.content or "",
+            format_hint=check_req.format,
+            context=check_req.context,
+        )
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(check_result, indent=2),
+                }
+            ],
+            "structuredContent": check_result,
+            "check": check_result,
+            **check_result,
+            "isError": False,
+        }
+
+    raise KeyError(f"Unknown tool '{tool_name}'")
+
+
+def _handle_single_mcp_message(msg: Any, request: Request) -> dict[str, Any] | None:
+    if not isinstance(msg, dict):
+        return _jsonrpc_error(None, -32600, "Invalid Request: expected JSON object")
+
+    has_id = "id" in msg
+    req_id = msg.get("id")
+    method = msg.get("method")
+    if not isinstance(method, str) or not method.strip():
+        return _jsonrpc_error(req_id, -32600, "Invalid Request: missing 'method'")
+
+    raw_params = msg.get("params")
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        return _jsonrpc_error(req_id, -32602, "Invalid params: 'params' must be an object")
+
+    # Notifications (no "id" field)
+    if method.startswith("notifications/") or not has_id:
+        if method in {"notifications/initialized", "notifications/cancelled"}:
+            return None
+
+    if method == "initialize":
+        requested_version = str(params.get("protocolVersion") or MCP_PROTOCOL_VERSION)
+        with STATE_LOCK:
+            state = load_brand_state()
+            company_name = state.get("company_name", "Qontext")
+        return _jsonrpc_success(
+            req_id,
+            {
+                "protocolVersion": requested_version,
+                "capabilities": {
+                    "tools": {"listChanged": False},
+                    "resources": {"listChanged": False},
+                },
+                "serverInfo": {
+                    "name": "qontext-brand-mcp",
+                    "title": f"{company_name} Brand System (Qontext MCP)",
+                    "version": "1.0.0",
+                },
+            },
+        )
+
+    if method == "ping":
+        return _jsonrpc_success(req_id, {})
+
+    if method == "tools/list":
+        return _jsonrpc_success(
+            req_id,
+            {
+                "tools": MCP_TOOLS_DEFINITIONS,
+            },
+        )
+
+    if method == "tools/call":
+        tool_name = params.get("name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return _jsonrpc_error(req_id, -32602, "Invalid params: 'name' is required for tools/call")
+        raw_args = params.get("arguments")
+        if raw_args is None:
+            arguments: dict[str, Any] = {}
+        elif isinstance(raw_args, dict):
+            arguments = raw_args
+        else:
+            return _jsonrpc_error(req_id, -32602, "Invalid params: 'arguments' must be an object")
+
+        known_names = {t["name"] for t in MCP_TOOLS_DEFINITIONS}
+        if tool_name not in known_names:
+            return _jsonrpc_error(req_id, -32602, f"Unknown tool '{tool_name}'")
+
+        try:
+            tool_result = _execute_mcp_tool(tool_name, arguments, request)
+            return _jsonrpc_success(req_id, tool_result)
+        except HTTPException as exc:
+            return _jsonrpc_error(req_id, -32000, str(exc.detail), data={"status_code": exc.status_code})
+        except (ValueError, Exception) as exc:
+            return _jsonrpc_error(req_id, -32602, f"Invalid tool arguments: {exc}")
+
+    if method == "resources/list":
+        with STATE_LOCK:
+            state = load_brand_state()
+            brand_id = state.get("id", "default")
+            company_name = state.get("company_name", "Brand")
+        return _jsonrpc_success(
+            req_id,
+            {
+                "resources": [
+                    {
+                        "uri": f"qontext://brand/{brand_id}/system",
+                        "name": f"{company_name} Brand System JSON",
+                        "description": f"Complete structured tokens and agent guidance for {company_name}",
+                        "mimeType": "application/json",
+                    },
+                    {
+                        "uri": f"qontext://brand/{brand_id}/skill.md",
+                        "name": f"{company_name} Agent Skill Markdown",
+                        "description": f"Executable skill.md instructions for {company_name}",
+                        "mimeType": "text/markdown",
+                    },
+                ]
+            },
+        )
+
+    if method == "resources/read":
+        uri = str(params.get("uri") or "")
+        with STATE_LOCK:
+            state = load_brand_state()
+            brand_id = state.get("id", "default")
+            if uri.endswith("/skill.md"):
+                return _jsonrpc_success(
+                    req_id,
+                    {
+                        "contents": [
+                            {
+                                "uri": uri or f"qontext://brand/{brand_id}/skill.md",
+                                "mimeType": "text/markdown",
+                                "text": build_skill_markdown(state),
+                            }
+                        ]
+                    },
+                )
+            return _jsonrpc_success(
+                req_id,
+                {
+                    "contents": [
+                        {
+                            "uri": uri or f"qontext://brand/{brand_id}/system",
+                            "mimeType": "application/json",
+                            "text": json.dumps(build_brand_json_payload(state), indent=2),
+                        }
+                    ]
+                },
+            )
+
+    if not has_id:
+        return None
+    return _jsonrpc_error(req_id, -32601, f"Method not found: '{method}'")
+
+
+@app.get("/mcp")
+def get_mcp_info() -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_brand_state()
+        company_name = state.get("company_name", "Qontext")
+    return {
+        "jsonrpc": "2.0",
+        "protocolVersion": MCP_PROTOCOL_VERSION,
+        "serverInfo": {
+            "name": "qontext-brand-mcp",
+            "title": f"{company_name} Brand System (Qontext MCP)",
+            "version": "1.0.0",
+        },
+        "endpoint": "/mcp",
+        "skill_endpoint": "/api/brand/skill.md",
+        "tools": MCP_TOOLS_DEFINITIONS,
+    }
+
+
+@app.post("/mcp", response_model=None)
+async def handle_mcp_jsonrpc(request: Request) -> Response:
+    raw_bytes = await request.body()
+    if not raw_bytes or not raw_bytes.strip():
+        return JSONResponse(
+            status_code=200,
+            content=_jsonrpc_error(None, -32700, "Parse error: empty request body"),
+        )
+    try:
+        payload = json.loads(raw_bytes)
+    except Exception:
+        return JSONResponse(
+            status_code=200,
+            content=_jsonrpc_error(None, -32700, "Parse error: invalid JSON"),
+        )
+
+    if isinstance(payload, list):
+        if not payload:
+            return JSONResponse(
+                status_code=200,
+                content=_jsonrpc_error(None, -32600, "Invalid Request: empty batch"),
+            )
+        responses = []
+        for item in payload:
+            res = _handle_single_mcp_message(item, request)
+            if res is not None:
+                responses.append(res)
+        if not responses:
+            return Response(status_code=202)
+        return JSONResponse(status_code=200, content=responses)
+
+    res = _handle_single_mcp_message(payload, request)
+    if res is None:
+        return Response(status_code=202)
+    return JSONResponse(status_code=200, content=res)
 
 
 @app.post("/check")
@@ -3286,10 +3703,22 @@ def export_brand_context() -> dict[str, Any]:
         "css_variables": brand_json["tokens"]["css_variables"],
         "agent_markdown": skill_md,
         "skill_md": skill_md,
+        "skill_url": "/api/brand/skill.md",
         "brand_json": brand_json,
+        "mcp_client_config": {
+            "mcpServers": {
+                "qontext-brand": {
+                    "type": "http",
+                    "url": "http://localhost:8000/mcp",
+                }
+            }
+        },
         "mcp_resource": {
             "uri": f"qontext://brand/{state.get('id', 'default')}/system",
             "mimeType": "application/json",
+            "endpoint": "/mcp",
+            "skill_endpoint": "/api/brand/skill.md",
+            "tools": [t["name"] for t in MCP_TOOLS_DEFINITIONS],
             "system": {
                 "company_name": state.get("company_name"),
                 "url": state.get("url"),
