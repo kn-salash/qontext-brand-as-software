@@ -3265,3 +3265,156 @@ def test_static_js_syntax_check_with_node() -> None:
                 check=False,
             )
         assert proc.returncode == 0, f"JavaScript syntax check failed for {js_file.name}:\n{proc.stderr}"
+
+
+def test_qontext_17_one_question_at_a_time_taste_check_flow_versions_and_live_preview(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-17:
+    - After the URL scan, present 5-6 one-question-at-a-time this-or-that questions
+      with real colour swatches and live type samples.
+    - Every question includes 'Both on purpose' and 'Not sure, leave it as a guess'.
+    - Includes a live 'Your brand so far' preview that updates on every answer.
+    - Each answer saves a new version in version history (`versions`), and the full flow
+      completes in well under a minute (< 60s).
+    - Also verifies version restore (`POST /api/brand/versions/{version_id}/restore`)
+      and reset (`POST /api/onboard/taste-check/reset`).
+    """
+    import time
+
+    # 1. Verify UI HTML and JS include the one-question-at-a-time Taste Check card, options, and 'Your brand so far' preview
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    html_text = html_resp.text
+    assert 'id="section-taste-check"' in html_text
+    assert "Both on purpose" in html_text
+    assert "Not sure, leave it as a guess" in html_text
+    assert "Your brand so far" in html_text
+    assert 'id="brandSoFarPreviewCard"' in html_text
+    assert 'id="tasteVersionsList"' in html_text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    assert "/api/onboard/taste-check/answer" in js_resp.text
+    assert "renderBrandSoFarPreview" in js_resp.text
+    assert "renderTasteCheckSession" in js_resp.text
+
+    # 2. Run URL scan -> generates 5-6 taste-check questions with real swatches and type samples
+    flow_start = time.monotonic()
+    scan_resp = client.post(
+        "/api/onboard/url",
+        json={"url": "https://stripe.com", "fetch_live": False},
+    )
+    assert scan_resp.status_code == 200
+    scan_data = scan_resp.json()
+    assert "taste_check" in scan_data
+    assert "brand_so_far" in scan_data
+    assert scan_data["brand_so_far"]["title"] == "Your brand so far"
+
+    session = scan_data["taste_check"]
+    questions = session["questions"]
+    assert 5 <= len(questions) <= 6
+    assert session["current_index"] == 0
+    assert session["answered_count"] == 0
+    assert session["completed"] is False
+
+    for q in questions:
+        assert q["id"]
+        assert q["prompt"]
+        for opt_key in ("option_a", "option_b"):
+            opt = q[opt_key]
+            assert opt["label"]
+            assert opt["swatch"]["primary_hex"].startswith("#")
+            assert opt["type_sample"]["family"]
+            assert opt["type_sample"]["text"]
+        assert q["both_option"]["label"] == "Both on purpose"
+        assert q["guess_option"]["label"] == "Not sure, leave it as a guess"
+
+    # 3. GET /api/onboard/taste-check returns the active session and first question
+    get_tc = client.get("/api/onboard/taste-check")
+    assert get_tc.status_code == 200
+    tc_payload = get_tc.json()
+    assert tc_payload["current_question"]["id"] == questions[0]["id"]
+    assert tc_payload["version_count"] == 0
+
+    # 4. Answer all 6 questions one at a time using 'option_a', 'option_b', 'Both on purpose', and 'Not sure, leave it as a guess'
+    choices_sequence = [
+        "option_a",
+        "both",                        # 'Both on purpose'
+        "option_b",
+        "Not sure, leave it as a guess",  # 'Not sure, leave it as a guess'
+        "Both on purpose",
+        "option_a",
+    ]
+    saved_version_ids: list[str] = []
+
+    for idx, q in enumerate(questions):
+        choice_val = choices_sequence[idx % len(choices_sequence)]
+        ans_resp = client.post(
+            "/api/onboard/taste-check/answer",
+            json={"question_id": q["id"], "choice": choice_val},
+        )
+        assert ans_resp.status_code == 200
+        ans_data = ans_resp.json()
+
+        # Each answer creates a new version (1, 2, 3, 4, 5, 6)
+        expected_v_num = idx + 1
+        assert ans_data["version_count"] == expected_v_num
+        assert len(ans_data["versions"]) == expected_v_num
+        ver = ans_data["version"]
+        assert ver["version_number"] == expected_v_num
+        assert ver["question_id"] == q["id"]
+        saved_version_ids.append(ver["id"])
+
+        # Live 'Your brand so far' preview updates with every answer
+        so_far = ans_data["brand_so_far"]
+        assert so_far["title"] == "Your brand so far"
+        assert so_far["answered_count"] == expected_v_num
+        assert so_far["version_count"] == expected_v_num
+        assert so_far["latest_version_number"] == expected_v_num
+        assert len(so_far["swatches"]) >= 3
+        assert len(so_far["type_samples"]) >= 2
+
+        # One-question-at-a-time progression advances current_index
+        tc_after = ans_data["taste_check"]
+        if idx < len(questions) - 1:
+            assert tc_after["completed"] is False
+            assert tc_after["current_index"] == idx + 1
+            assert ans_data["current_question"]["id"] == questions[idx + 1]["id"]
+        else:
+            assert tc_after["completed"] is True
+            assert tc_after["answered_count"] == len(questions)
+
+    total_elapsed_s = time.monotonic() - flow_start
+    assert total_elapsed_s < 60.0, f"Expected taste check flow to complete in < 60s, took {total_elapsed_s:.2f}s"
+
+    # 5. Verify version list endpoint and restoring an earlier version (v2)
+    versions_resp = client.get("/api/brand/versions")
+    assert versions_resp.status_code == 200
+    assert versions_resp.json()["version_count"] == len(questions)
+
+    restore_resp = client.post(f"/api/brand/versions/{saved_version_ids[1]}/restore")
+    assert restore_resp.status_code == 200
+    assert restore_resp.json()["restored_version"]["version_number"] == 2
+    assert restore_resp.json()["brand"]["current_version"] == 2
+
+    # 6. Verify resetting the taste-check session and validation errors (404 / 422)
+    reset_tc = client.post("/api/onboard/taste-check/reset")
+    assert reset_tc.status_code == 200
+    assert reset_tc.json()["taste_check"]["answered_count"] == 0
+    assert reset_tc.json()["taste_check"]["completed"] is False
+
+    bad_choice = client.post(
+        "/api/onboard/taste-check/answer",
+        json={"question_id": questions[0]["id"], "choice": "invalid_choice_xyz"},
+    )
+    assert bad_choice.status_code == 422
+
+    missing_q = client.post(
+        "/api/onboard/taste-check/answer",
+        json={"question_id": "nonexistent-question-id", "choice": "option_a"},
+    )
+    assert missing_q.status_code == 404
+    missing_ver = client.post("/api/brand/versions/v999-nonexistent/restore")
+    assert missing_ver.status_code == 404

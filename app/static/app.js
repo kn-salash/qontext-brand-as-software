@@ -4,6 +4,10 @@
   let latestCheckResult = null;
   let latestDemoResult = null;
   let latestDriftResult = null;
+  let tasteCheckSession = null;
+  let tasteCheckViewingIndex = 0;
+  let latestBrandSoFar = null;
+  let savedVersions = [];
   let totalIssuesFixedCount = 0;
   let activeExportTab = "markdown";
   let showProposedOnly = false;
@@ -364,6 +368,344 @@
       .join("");
   }
 
+  function buildClientBrandSoFarFallback(brand) {
+    if (!brand) return null;
+    const colors = brand.colors || [];
+    const typo = brand.typography || [];
+    const voice = brand.voice || [];
+    const inkHex = (colors[0] && colors[0].hex) || "#0B0C0E";
+    const canvasHex = (colors[1] && colors[1].hex) || "#F7F5F0";
+    const accentHex = (colors[2] && colors[2].hex) || "#FF4F1F";
+    const displayTypo = typo[0] || { role: "Display & Headlines", family: "Instrument Serif", fallback: "Georgia, serif", weight: "400", scale: "3.25rem / 1.06" };
+    const bodyTypo = typo[1] || { role: "UI & Body Copy", family: "Inter", fallback: "system-ui, sans-serif", weight: "400 / 500", scale: "1.0rem / 1.6" };
+    return {
+      title: "Your brand so far",
+      company_name: brand.company_name || "Qontext",
+      url: brand.url || "https://qontext.ai",
+      tagline: brand.tagline || "Brand as Software",
+      surface_polarity: {
+        ink_hex: inkHex,
+        canvas_hex: canvasHex,
+        accent_hex: accentHex,
+      },
+      swatches: colors.slice(0, 6).map((c) => ({
+        id: c.id,
+        name: c.name,
+        hex: c.hex,
+        role: c.role,
+        status: c.status || "accepted",
+        guess: Boolean(c.is_guess),
+      })),
+      type_samples: [
+        {
+          role: displayTypo.role,
+          family: displayTypo.family,
+          fallback: displayTypo.fallback,
+          weight: displayTypo.weight,
+          scale: displayTypo.scale,
+          sample_text: `${brand.company_name || "Qontext"} — ${(brand.tagline || "").slice(0, 64)}`,
+        },
+        {
+          role: bodyTypo.role,
+          family: bodyTypo.family,
+          fallback: bodyTypo.fallback,
+          weight: bodyTypo.weight,
+          scale: bodyTypo.scale,
+          sample_text: (voice[0] && voice[0].example) || "Taste codified for every agent you run.",
+        },
+      ],
+      voice_pillar: (voice[0] && voice[0].pillar) || "Architectural Clarity",
+      voice_sample: (voice[0] && voice[0].example) || "Taste codified for every agent you run.",
+      version_count: (brand.versions || []).length,
+      latest_version_number: (brand.versions || []).length,
+    };
+  }
+
+  function renderOptionSwatchAndType(prefix, opt) {
+    if (!opt) return;
+    const sw = opt.swatch || {};
+    const ts = opt.type_sample || {};
+    const primaryHex = sw.primary_hex || "#F7F5F0";
+    const secondaryHex = sw.secondary_hex || "#0B0C0E";
+    const accentHex = sw.accent_hex || "#FF4F1F";
+
+    const roleEl = document.getElementById(`${prefix}Role`);
+    if (roleEl) roleEl.textContent = sw.role || "Brand Token";
+
+    const labelEl = document.getElementById(`${prefix}Label`);
+    if (labelEl) labelEl.textContent = opt.label || "";
+
+    const descEl = document.getElementById(`${prefix}Desc`);
+    if (descEl) descEl.textContent = opt.description || "";
+
+    const swatchBox = document.getElementById(`${prefix}SwatchBox`);
+    if (swatchBox) {
+      swatchBox.style.backgroundColor = primaryHex;
+      swatchBox.style.color = secondaryHex;
+      swatchBox.innerHTML = `
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="status-badge" style="background: var(--ink); color: var(--sheet);">${escapeHtml(primaryHex)}</span>
+          <span class="status-badge" style="background: ${escapeHtml(accentHex)}; color: var(--sheet); border: 0.0625rem solid var(--ink);">${escapeHtml(accentHex)}</span>
+        </div>
+        <span class="status-badge" style="background: var(--sheet); color: var(--ink); border: 0.0625rem solid var(--ink);">${escapeHtml(sw.name || "Swatch")}</span>
+      `;
+    }
+
+    const typeBox = document.getElementById(`${prefix}TypeBox`);
+    if (typeBox) {
+      const fam = ts.family || "Archivo";
+      const fb = ts.fallback || "system-ui, sans-serif";
+      const wt = ts.weight || "600";
+      const sc = ts.scale || "1.25rem / 1.2";
+      const sampleTxt = ts.text || "Taste codified for every agent you run.";
+      typeBox.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
+          <span class="font-mono-code text-xs font-bold">${escapeHtml(fam)}</span>
+          <span class="font-mono-code text-xs" style="color: var(--graphite);">Wt ${escapeHtml(wt)} • ${escapeHtml(sc)}</span>
+        </div>
+        <p class="text-base font-bold" style="font-family: '${escapeHtml(fam)}', ${escapeHtml(fb)};">
+          ${escapeHtml(sampleTxt)}
+        </p>
+      `;
+    }
+  }
+
+  function renderBrandSoFarPreview(preview, versionsList = []) {
+    if (!preview) return;
+    latestBrandSoFar = preview;
+    const polarity = preview.surface_polarity || {};
+    const inkHex = polarity.ink_hex || "#0B0C0E";
+    const canvasHex = polarity.canvas_hex || "#F7F5F0";
+    const accentHex = polarity.accent_hex || "#FF4F1F";
+
+    const versionPill = document.getElementById("brandSoFarVersionPill");
+    if (versionPill) {
+      const vNum = preview.latest_version_number || versionsList.length || 0;
+      versionPill.textContent = vNum > 0 ? `v${vNum} Saved` : "v0 (Initial Scan)";
+    }
+
+    const card = document.getElementById("brandSoFarPreviewCard");
+    if (card) {
+      const primaryType = (preview.type_samples && preview.type_samples[0]) || {
+        family: "Instrument Serif",
+        fallback: "Georgia, serif",
+      };
+      card.style.backgroundColor = canvasHex;
+      card.style.color = inkHex;
+      card.innerHTML = `
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="font-mono-code text-xs uppercase px-2 py-0.5 font-bold" style="background: ${escapeHtml(inkHex)}; color: ${escapeHtml(canvasHex)};">
+            ${escapeHtml(preview.company_name || "Brand")}
+          </span>
+          <span class="font-mono-code text-xs px-2 py-0.5 font-bold" style="background: ${escapeHtml(accentHex)}; color: var(--sheet); border: 0.0625rem solid var(--ink);">
+            ${escapeHtml(accentHex)}
+          </span>
+        </div>
+        <h4 class="text-lg font-bold" style="font-family: '${escapeHtml(primaryType.family)}', ${escapeHtml(primaryType.fallback || "sans-serif")};">
+          ${escapeHtml(preview.tagline || "Taste codified for every agent you run.")}
+        </h4>
+        <p class="text-xs font-mono-code">
+          Voice: <strong>${escapeHtml(preview.voice_pillar || "Architectural Clarity")}</strong> — “${escapeHtml((preview.voice_sample || "").slice(0, 96))}”
+        </p>
+      `;
+    }
+
+    const swatchesStrip = document.getElementById("brandSoFarSwatchesStrip");
+    if (swatchesStrip) {
+      const swatches = preview.swatches || [];
+      swatchesStrip.innerHTML = swatches
+        .slice(0, 6)
+        .map(
+          (sw) => `
+          <div class="p-1.5 font-mono-code text-xs flex flex-col justify-between" style="background: var(--booth); border: 0.0625rem solid var(--ink);">
+            <div class="h-5 w-full mb-1" style="background: ${escapeHtml(sw.hex)}; border: 0.0625rem solid var(--ink);"></div>
+            <span class="font-bold truncate" title="${escapeHtml(sw.name)}">${escapeHtml(sw.hex)}</span>
+            <span class="truncate" style="color: var(--graphite); font-size: 0.65rem;">${sw.guess ? "? GUESS" : escapeHtml(sw.status || "accepted")}</span>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    const typeList = document.getElementById("brandSoFarTypeSamplesList");
+    if (typeList) {
+      const samples = preview.type_samples || [];
+      typeList.innerHTML = samples
+        .slice(0, 3)
+        .map(
+          (ts) => `
+          <div class="p-2" style="background: var(--booth); border: 0.0625rem solid var(--ink);">
+            <div class="flex items-center justify-between gap-2 font-mono-code text-xs">
+              <span class="font-bold">${escapeHtml(ts.role)}</span>
+              <span style="color: var(--cyan);">${escapeHtml(ts.family)}</span>
+            </div>
+            <p class="text-xs mt-0.5 truncate" style="font-family: '${escapeHtml(ts.family)}', ${escapeHtml(ts.fallback || "sans-serif")};">
+              ${escapeHtml(ts.sample_text)}
+            </p>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+
+  function renderTasteVersions(versionsList = []) {
+    savedVersions = Array.isArray(versionsList) ? versionsList : [];
+    const badge = document.getElementById("tasteCheckVersionBadge");
+    if (badge) {
+      badge.textContent = `Saved Versions: ${savedVersions.length}`;
+    }
+    const countLabel = document.getElementById("tasteVersionsCountLabel");
+    if (countLabel) {
+      countLabel.textContent = `${savedVersions.length} version${savedVersions.length === 1 ? "" : "s"}`;
+    }
+    const listEl = document.getElementById("tasteVersionsList");
+    if (!listEl) return;
+    if (savedVersions.length === 0) {
+      listEl.innerHTML = `<p class="text-xs font-mono-code" style="color: var(--graphite);">Answer any question on the left to save v1.</p>`;
+      return;
+    }
+    listEl.innerHTML = savedVersions
+      .slice()
+      .reverse()
+      .map(
+        (v) => `
+        <div class="p-2 flex items-center justify-between gap-2 font-mono-code text-xs" style="background: var(--booth); border: 0.0625rem solid var(--ink);">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="status-badge" style="background: var(--ink); color: var(--yellow);">v${escapeHtml(v.version_number)}</span>
+              <span class="font-bold truncate">${escapeHtml(v.topic || "Taste Check")}</span>
+            </div>
+            <p class="truncate mt-0.5" style="color: var(--graphite);">${escapeHtml(v.choice_label || v.choice)}</p>
+          </div>
+          <button
+            type="button"
+            data-restore-version="${escapeHtml(v.id)}"
+            class="btn-proof text-xs font-mono-code px-2 py-1"
+            title="Restore this saved brand version"
+          >↺ Restore</button>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  function renderTasteCheckSession(session, preview = null, versionsList = null) {
+    if (!session || !Array.isArray(session.questions) || session.questions.length === 0) return;
+    tasteCheckSession = session;
+    const questions = session.questions;
+    if (
+      typeof tasteCheckViewingIndex !== "number" ||
+      tasteCheckViewingIndex < 0 ||
+      tasteCheckViewingIndex >= questions.length
+    ) {
+      tasteCheckViewingIndex = Number(session.current_index || 0);
+    }
+
+    const q = questions[tasteCheckViewingIndex] || questions[0];
+    const stepBadge = document.getElementById("tasteCheckStepBadge");
+    if (stepBadge) {
+      stepBadge.textContent = session.completed
+        ? `Completed (${questions.length}/${questions.length})`
+        : `Question ${tasteCheckViewingIndex + 1} of ${questions.length}`;
+      stepBadge.className = session.completed ? "status-badge status-badge-accepted" : "status-badge status-badge-proposed";
+    }
+
+    const dotsContainer = document.getElementById("tasteCheckStepDots");
+    if (dotsContainer) {
+      dotsContainer.innerHTML = questions
+        .map((item, idx) => {
+          const isCurrent = idx === tasteCheckViewingIndex;
+          const isAnswered = Boolean(item.answer);
+          const bg = isCurrent ? "var(--ink)" : isAnswered ? "var(--pass)" : "var(--sheet)";
+          const fg = isCurrent || isAnswered ? "var(--sheet)" : "var(--ink)";
+          const label = isAnswered ? `✓ Q${idx + 1}` : `Q${idx + 1}`;
+          return `
+            <button
+              type="button"
+              data-taste-step-index="${idx}"
+              class="btn-proof text-xs font-mono-code px-2.5 py-1"
+              style="background: ${bg}; color: ${fg}; min-height: 2rem;"
+            >${label}: ${escapeHtml((item.topic || "").replace(/^0\d\s*\/\/\s*/, ""))}</button>
+          `;
+        })
+        .join("");
+    }
+
+    const topicEl = document.getElementById("tasteQuestionTopic");
+    if (topicEl) topicEl.textContent = q.topic || `Question ${tasteCheckViewingIndex + 1}`;
+
+    const promptEl = document.getElementById("tasteQuestionPrompt");
+    if (promptEl) promptEl.textContent = q.prompt || "";
+
+    const answeredPill = document.getElementById("tasteQuestionAnsweredPill");
+    if (answeredPill) {
+      if (q.answer) {
+        answeredPill.textContent = `Saved: ${q.answer_label || q.answer} (${q.version_number ? `v${q.version_number}` : "versioned"})`;
+        answeredPill.className = "status-badge status-badge-accepted";
+      } else {
+        answeredPill.textContent = "One-Click Choice → Saves Version";
+        answeredPill.className = "status-badge status-badge-proposed";
+      }
+    }
+
+    renderOptionSwatchAndType("tasteOptionA", q.option_a);
+    renderOptionSwatchAndType("tasteOptionB", q.option_b);
+
+    const subDesc = document.getElementById("tasteSubOptionDesc");
+    if (subDesc) {
+      const bothDesc = (q.both_option && q.both_option.description) || "Keep both tokens purposefully.";
+      const guessDesc = (q.guess_option && q.guess_option.description) || "Leave as a tentative guess.";
+      subDesc.textContent = `Both on purpose: ${bothDesc} • Not sure: ${guessDesc}`;
+    }
+
+    if (preview) {
+      renderBrandSoFarPreview(preview, versionsList || savedVersions);
+    }
+    if (versionsList) {
+      renderTasteVersions(versionsList);
+    }
+  }
+
+  async function submitTasteCheckChoice(choiceKey) {
+    if (!tasteCheckSession || !Array.isArray(tasteCheckSession.questions)) return;
+    const questions = tasteCheckSession.questions;
+    const currentQ = questions[tasteCheckViewingIndex] || questions[0];
+    if (!currentQ) return;
+
+    try {
+      const res = await fetch("/api/onboard/taste-check/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question_id: currentQ.id,
+          choice: choiceKey,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(typeof data.detail === "string" ? data.detail : "Could not save taste check answer");
+        return;
+      }
+      tasteCheckSession = data.taste_check;
+      tasteCheckViewingIndex = Number(data.taste_check?.current_index ?? 0);
+      renderBrand(data.brand, {
+        ...data,
+        taste_check: data.taste_check,
+        brand_so_far: data.brand_so_far,
+        versions: data.versions,
+      });
+      const vNum = data.version ? data.version.version_number : data.version_count;
+      showToast(
+        data.taste_check?.completed
+          ? `Taste Check complete! Saved version v${vNum} (${data.version?.choice_label || choiceKey})`
+          : `Saved version v${vNum} → Advanced to Question ${tasteCheckViewingIndex + 1} of ${data.taste_check?.total_questions || 6}`
+      );
+    } catch (err) {
+      showToast("Network error saving taste check answer");
+    }
+  }
+
   function renderLiveSpecimen(brand) {
     const container = document.getElementById("liveSpecimenPreview");
     if (!container || !brand) return;
@@ -684,6 +1026,17 @@
     renderExamples(filterVisibleItems(brand.examples || []));
     renderRules(filterVisibleItems(brand.rules || []));
     renderLiveSpecimen(brand);
+
+    const activeTasteSession = meta.taste_check || brand.taste_check || tasteCheckSession;
+    const activeBrandSoFar = meta.brand_so_far || buildClientBrandSoFarFallback(brand);
+    const activeVersions = meta.versions || brand.versions || [];
+    if (activeTasteSession) {
+      tasteCheckViewingIndex = Number(activeTasteSession.current_index ?? 0);
+      renderTasteCheckSession(activeTasteSession, activeBrandSoFar, activeVersions);
+    } else {
+      renderBrandSoFarPreview(activeBrandSoFar, activeVersions);
+      renderTasteVersions(activeVersions);
+    }
 
     if (meta.fadeInSections) {
       animateSectionsFadeIn();
@@ -1541,8 +1894,12 @@
         setOnboardInlineError(null);
         const mc = data.merge_counts || {};
         const srcLabel = (data.source || "heuristic").toUpperCase();
+        const tasteSec = document.getElementById("section-taste-check");
+        if (tasteSec && tasteSec.scrollIntoView) {
+          tasteSec.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
         showToast(
-          `Staged ${mc.staged_proposed ?? 0} proposed items via ${srcLabel} (kept ${mc.kept_accepted ?? 0} accepted)`
+          `URL scanned (${srcLabel}) → Ready for 6-question Taste Check (${mc.staged_proposed ?? 0} proposed items)`
         );
       } catch (err) {
         const errMsg = err && err.isUserError ? err.message : "Network error during onboarding";
@@ -1551,6 +1908,84 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = origText;
+      }
+    });
+
+    // QONTEXT-17: One-Question-at-a-Time Taste Check Controls & Version History
+    const jumpToTasteCheckBtn = document.getElementById("jumpToTasteCheckBtn");
+    if (jumpToTasteCheckBtn) {
+      jumpToTasteCheckBtn.addEventListener("click", () => {
+        const tasteSec = document.getElementById("section-taste-check");
+        if (tasteSec && tasteSec.scrollIntoView) {
+          tasteSec.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
+    const tastePrevQuestionBtn = document.getElementById("tastePrevQuestionBtn");
+    if (tastePrevQuestionBtn) {
+      tastePrevQuestionBtn.addEventListener("click", () => {
+        if (!tasteCheckSession || !Array.isArray(tasteCheckSession.questions)) return;
+        tasteCheckViewingIndex = Math.max(0, tasteCheckViewingIndex - 1);
+        renderTasteCheckSession(tasteCheckSession, latestBrandSoFar, savedVersions);
+      });
+    }
+
+    const tasteNextQuestionBtn = document.getElementById("tasteNextQuestionBtn");
+    if (tasteNextQuestionBtn) {
+      tasteNextQuestionBtn.addEventListener("click", () => {
+        if (!tasteCheckSession || !Array.isArray(tasteCheckSession.questions)) return;
+        tasteCheckViewingIndex = Math.min(tasteCheckSession.questions.length - 1, tasteCheckViewingIndex + 1);
+        renderTasteCheckSession(tasteCheckSession, latestBrandSoFar, savedVersions);
+      });
+    }
+
+    const tasteResetSessionBtn = document.getElementById("tasteResetSessionBtn");
+    if (tasteResetSessionBtn) {
+      tasteResetSessionBtn.addEventListener("click", async () => {
+        const res = await fetch("/api/onboard/taste-check/reset", { method: "POST" });
+        if (res.ok) {
+          const data = await res.json();
+          tasteCheckSession = data.taste_check;
+          tasteCheckViewingIndex = 0;
+          renderBrand(data.brand, data);
+          showToast("Restarted 6-question Taste Check");
+        }
+      });
+    }
+
+    document.body.addEventListener("click", async (e) => {
+      const choiceBtn = e.target.closest("[data-taste-choice]");
+      if (choiceBtn) {
+        const choiceKey = choiceBtn.getAttribute("data-taste-choice");
+        if (choiceKey) {
+          await submitTasteCheckChoice(choiceKey);
+        }
+        return;
+      }
+
+      const stepDotBtn = e.target.closest("[data-taste-step-index]");
+      if (stepDotBtn) {
+        const idx = Number(stepDotBtn.getAttribute("data-taste-step-index"));
+        if (!Number.isNaN(idx) && tasteCheckSession) {
+          tasteCheckViewingIndex = idx;
+          renderTasteCheckSession(tasteCheckSession, latestBrandSoFar, savedVersions);
+        }
+        return;
+      }
+
+      const restoreVerBtn = e.target.closest("[data-restore-version]");
+      if (restoreVerBtn) {
+        const versionId = restoreVerBtn.getAttribute("data-restore-version");
+        if (!versionId) return;
+        const res = await fetch(`/api/brand/versions/${encodeURIComponent(versionId)}/restore`, {
+          method: "POST",
+        });
+        if (res.ok) {
+          const data = await res.json();
+          renderBrand(data.brand, data);
+          showToast(`Restored brand to version v${data.restored_version?.version_number || versionId}`);
+        }
       }
     });
 

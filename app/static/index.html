@@ -124,9 +124,19 @@
             type="submit"
             class="btn-cyan w-full text-xs font-mono-code"
           >
-            <span>Inspect &amp; Stage Proof Sheet</span>
+            <span>Inspect &amp; Start 1-Minute Taste Check</span>
           </button>
         </form>
+
+        <div class="mt-3 flex items-center justify-between gap-2 flex-wrap">
+          <button
+            id="jumpToTasteCheckBtn"
+            type="button"
+            class="btn-yellow w-full text-xs font-mono-code"
+          >
+            <span>✦ Open 1-Question-at-a-Time Taste Check</span>
+          </button>
+        </div>
 
         <!-- Agent execution steps log -->
         <div id="agentStepsContainer" class="mt-4 pt-3 space-y-1.5" style="border-top: var(--border-hair);">
@@ -377,6 +387,162 @@
                 <span id="driftTargetUrlBadge" class="status-badge status-badge-proposed">https://stripe.com</span>
               </div>
               <div id="driftDeviationsList" class="space-y-2.5"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- One-Question-at-a-Time Taste Check Onboarding (QONTEXT-17) -->
+      <section id="section-taste-check" class="proof-sheet proof-sheet--header space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="proof-meta-kicker proof-meta-kicker--cyan">Onboarding Taste Check // One Question at a Time</span>
+              <span id="tasteCheckStepBadge" class="status-badge status-badge-proposed">Question 1 of 6</span>
+              <span id="tasteCheckTimerBadge" class="status-badge" style="background: var(--ink); color: var(--sheet);">⏱ &lt; 1 min flow</span>
+              <span id="tasteCheckVersionBadge" class="status-badge status-badge-accepted">Saved Versions: 0</span>
+            </div>
+            <h2 class="type-section text-2xl mt-0.5">This-or-That Brand Taste Check</h2>
+            <p class="text-xs mt-1 max-w-3xl" style="color: var(--graphite);">
+              After a URL scan, shape your brand one question at a time with real colour swatches and live type samples — including <strong>Both on purpose</strong> and <strong>Not sure, leave it as a guess</strong>. Every answer updates <strong>Your brand so far</strong> live and saves an immutable version.
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button id="tastePrevQuestionBtn" type="button" class="btn-proof text-xs font-mono-code">
+              ← Prev
+            </button>
+            <button id="tasteNextQuestionBtn" type="button" class="btn-proof text-xs font-mono-code">
+              Next →
+            </button>
+            <button id="tasteResetSessionBtn" type="button" class="btn-ink text-xs font-mono-code" title="Restart the 6-question taste check">
+              ↺ Restart Check
+            </button>
+          </div>
+        </div>
+
+        <!-- Step Dots Bar -->
+        <div id="tasteCheckStepDots" class="flex items-center gap-1.5 flex-wrap" aria-label="Taste check question progress"></div>
+
+        <!-- Active One-Question-at-a-Time Stage + Live 'Your brand so far' Preview -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+          <!-- Left 2 Columns: Single Active This-or-That Question Card -->
+          <div id="tasteQuestionCard" class="lg:col-span-2 proof-sheet flex flex-col justify-between space-y-4" style="background: var(--booth);">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span id="tasteQuestionTopic" class="proof-meta-kicker proof-meta-kicker--magenta">01 // Canvas &amp; Surface Polarity</span>
+                <span id="tasteQuestionAnsweredPill" class="status-badge status-badge-proposed">Awaiting Choice</span>
+              </div>
+              <h3 id="tasteQuestionPrompt" class="type-section text-xl">
+                When agents build a hero or page shell, which surface polarity leads?
+              </h3>
+            </div>
+
+            <!-- Real Swatch & Type Specimen Comparison Cards (This vs That) -->
+            <div id="tasteComparisonGrid" class="proof-grid-2">
+              <!-- Option A (This) -->
+              <div id="tasteOptionACard" class="proof-sheet flex flex-col justify-between space-y-3">
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="proof-meta-kicker proof-meta-kicker--cyan">OPTION A // THIS</span>
+                    <span id="tasteOptionARole" class="status-badge" style="background: var(--ink); color: var(--sheet);">Primary Light Canvas</span>
+                  </div>
+                  <div id="tasteOptionASwatchBox" class="swatch-chip-block"></div>
+                  <div id="tasteOptionATypeBox" class="p-3" style="background: var(--booth); border: var(--border-control);"></div>
+                  <h4 id="tasteOptionALabel" class="type-section text-base">This: Editorial Light</h4>
+                  <p id="tasteOptionADesc" class="text-xs" style="color: var(--graphite);"></p>
+                </div>
+                <button
+                  type="button"
+                  id="tasteChooseOptionABtn"
+                  data-taste-choice="option_a"
+                  class="btn-cyan w-full font-mono-code text-xs"
+                >
+                  <span>✓ Choose This (Option A)</span>
+                </button>
+              </div>
+
+              <!-- Option B (That) -->
+              <div id="tasteOptionBCard" class="proof-sheet flex flex-col justify-between space-y-3">
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="proof-meta-kicker proof-meta-kicker--magenta">OPTION B // THAT</span>
+                    <span id="tasteOptionBRole" class="status-badge" style="background: var(--ink); color: var(--sheet);">Primary Dark Canvas</span>
+                  </div>
+                  <div id="tasteOptionBSwatchBox" class="swatch-chip-block"></div>
+                  <div id="tasteOptionBTypeBox" class="p-3" style="background: var(--booth); border: var(--border-control);"></div>
+                  <h4 id="tasteOptionBLabel" class="type-section text-base">That: High-Contrast Dark</h4>
+                  <p id="tasteOptionBDesc" class="text-xs" style="color: var(--graphite);"></p>
+                </div>
+                <button
+                  type="button"
+                  id="tasteChooseOptionBBtn"
+                  data-taste-choice="option_b"
+                  class="btn-magenta w-full font-mono-code text-xs"
+                >
+                  <span>✓ Choose That (Option B)</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Nuanced Taste Decisions: 'Both on purpose' & 'Not sure, leave it as a guess' -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2" style="border-top: var(--border-hair);">
+              <button
+                type="button"
+                id="tasteChooseBothBtn"
+                data-taste-choice="both"
+                class="btn-pass w-full font-mono-code text-xs justify-between text-left"
+              >
+                <span>✦ Both on purpose</span>
+                <span class="status-badge" style="background: var(--ink); color: var(--sheet);">DUAL TOKEN</span>
+              </button>
+              <button
+                type="button"
+                id="tasteChooseGuessBtn"
+                data-taste-choice="guess"
+                class="btn-yellow w-full font-mono-code text-xs justify-between text-left"
+              >
+                <span>? Not sure, leave it as a guess</span>
+                <span class="status-badge" style="background: var(--ink); color: var(--sheet);">STAGE GUESS</span>
+              </button>
+            </div>
+            <p id="tasteSubOptionDesc" class="text-xs font-mono-code" style="color: var(--graphite);">
+              Every click saves a version snapshot and advances immediately so you finish in under a minute.
+            </p>
+          </div>
+
+          <!-- Right Column: Live 'Your brand so far' Preview + Version History -->
+          <div class="proof-sheet flex flex-col justify-between space-y-4" style="background: var(--sheet);">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap" style="border-bottom: var(--border-control); padding-bottom: 0.5rem;">
+                <div>
+                  <span class="proof-meta-kicker proof-meta-kicker--pass">Live Taste Preview</span>
+                  <h3 class="type-section text-lg">Your brand so far</h3>
+                </div>
+                <span id="brandSoFarVersionPill" class="status-badge status-badge-accepted">v0 (Seed)</span>
+              </div>
+
+              <!-- Live Surface, Swatch & Type Sample Specimen Card -->
+              <div id="brandSoFarPreviewCard" class="p-3.5 space-y-3" style="border: var(--border-control);">
+                <!-- Populated dynamically by renderBrandSoFarPreview() -->
+              </div>
+
+              <!-- Live Swatch Strip & Type Samples -->
+              <div class="space-y-2">
+                <span class="proof-meta-kicker">Active Swatches &amp; Type Samples</span>
+                <div id="brandSoFarSwatchesStrip" class="grid grid-cols-3 gap-1.5"></div>
+                <div id="brandSoFarTypeSamplesList" class="space-y-1.5"></div>
+              </div>
+            </div>
+
+            <!-- Saved Versions Log (Each answer saves a version) -->
+            <div class="pt-3 space-y-2" style="border-top: var(--border-control);">
+              <div class="flex items-center justify-between gap-2">
+                <span class="proof-meta-kicker proof-meta-kicker--cyan">Saved Versions (1 per Answer)</span>
+                <span id="tasteVersionsCountLabel" class="font-mono-code text-xs font-bold">0 versions</span>
+              </div>
+              <div id="tasteVersionsList" class="space-y-1.5 max-h-44 overflow-y-auto">
+                <p class="text-xs font-mono-code" style="color: var(--graphite);">Answer any question on the left to save v1.</p>
+              </div>
             </div>
           </div>
         </div>

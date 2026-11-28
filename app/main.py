@@ -496,6 +496,38 @@ class DriftScoreRequest(BaseModel):
     preset_id: str | None = Field(default=None, max_length=128, description="Optional preset ID to compare against instead of active stored brand")
 
 
+VALID_TASTE_CHOICES = {"option_a", "option_b", "both", "guess"}
+
+
+class TasteCheckAnswerRequest(BaseModel):
+    question_id: str = Field(..., min_length=1, max_length=128, description="ID of the taste-check question being answered")
+    choice: str = Field(..., min_length=1, max_length=64, description="User selection: 'option_a', 'option_b', 'both', or 'guess'")
+
+    @field_validator("choice")
+    @classmethod
+    def _validate_choice(cls, v: str) -> str:
+        norm = v.strip().lower()
+        aliases = {
+            "a": "option_a",
+            "this": "option_a",
+            "option_a": "option_a",
+            "b": "option_b",
+            "that": "option_b",
+            "option_b": "option_b",
+            "both": "both",
+            "both_on_purpose": "both",
+            "both on purpose": "both",
+            "guess": "guess",
+            "not_sure": "guess",
+            "not sure": "guess",
+            "not sure, leave it as a guess": "guess",
+        }
+        mapped = aliases.get(norm)
+        if not mapped:
+            raise ValueError(f"choice must be one of {sorted(VALID_TASTE_CHOICES)}")
+        return mapped
+
+
 def _load_seed_presets() -> list[dict[str, Any]]:
     if not SEED_FILE.exists():
         return []
@@ -905,6 +937,10 @@ def _ensure_brand_sections(state: dict[str, Any]) -> dict[str, Any]:
         state["signal_strength"] = "strong"
     if not str(state.get("voice_id") or "").strip():
         state["voice_id"] = str(default_preset.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID)
+    if "versions" not in state or not isinstance(state["versions"], list):
+        state["versions"] = []
+    if "taste_check" not in state or not isinstance(state["taste_check"], dict):
+        state["taste_check"] = build_taste_check_session(state)
     return state
 
 
@@ -1885,11 +1921,912 @@ def merge_onboarding_proposal(
         merged["tagline"] = proposal.get("tagline") or merged.get("tagline")
         merged["summary"] = proposal.get("summary") or merged.get("summary")
 
+    merged["taste_check"] = build_taste_check_session(
+        merged,
+        proposal=proposal,
+        url=str(proposal.get("url") or merged.get("url") or "https://qontext.ai"),
+    )
+
     counts = {
         "kept_accepted": kept_accepted_count,
         "staged_proposed": staged_proposed_count,
     }
     return merged, counts
+
+
+MAX_SAVED_VERSIONS = 32
+
+
+def build_brand_so_far_preview(state: dict[str, Any]) -> dict[str, Any]:
+    """
+    Build the live 'Your brand so far' preview snapshot reflecting current swatches,
+    type samples, voice rules, and version history count.
+    """
+    staged_meta = state.get("staged_proposal_meta") or {}
+    company_name = staged_meta.get("company_name") or state.get("company_name") or "Qontext"
+    target_url = staged_meta.get("url") or state.get("url") or "https://qontext.ai"
+    tagline = staged_meta.get("tagline") or state.get("tagline") or "Brand as Software"
+
+    colors = state.get("colors") or []
+    accepted_colors = [c for c in colors if c.get("status") == "accepted"]
+    active_colors = accepted_colors if accepted_colors else colors
+
+    primary_ink = "#0B0C0E"
+    canvas_bg = "#F7F5F0"
+    accent_hex = "#FF4F1F"
+    if len(active_colors) >= 1:
+        primary_ink = str(active_colors[0].get("hex") or "#0B0C0E")
+    if len(active_colors) >= 2:
+        canvas_bg = str(active_colors[1].get("hex") or "#F7F5F0")
+    if len(active_colors) >= 3:
+        accent_hex = str(active_colors[2].get("hex") or "#FF4F1F")
+    else:
+        proposed_acc = next((c for c in colors if "accent" in str(c.get("role", "")).lower()), None)
+        if proposed_acc:
+            accent_hex = str(proposed_acc.get("hex") or "#FF4F1F")
+
+    typo = state.get("typography") or []
+    accepted_typo = [t for t in typo if t.get("status") == "accepted"]
+    active_typo = accepted_typo if accepted_typo else typo
+
+    display_typo = active_typo[0] if active_typo else {
+        "role": "Display & Headlines",
+        "family": "Instrument Serif",
+        "fallback": "Georgia, serif",
+        "weight": "400",
+        "scale": "3.25rem / 1.06 line-height / -0.025em tracking",
+    }
+    body_typo = active_typo[1] if len(active_typo) > 1 else {
+        "role": "UI & Body Copy",
+        "family": "Inter",
+        "fallback": "system-ui, sans-serif",
+        "weight": "400 / 500",
+        "scale": "1.0rem / 1.6 line-height",
+    }
+    mono_typo = next(
+        (t for t in (active_typo + typo) if "mono" in str(t.get("family", "")).lower() or "spec" in str(t.get("role", "")).lower()),
+        {
+            "role": "Agent Specs & Tokens",
+            "family": "JetBrains Mono",
+            "fallback": "monospace",
+            "weight": "500",
+            "scale": "0.8125rem / 1.45 line-height",
+        },
+    )
+
+    voice = state.get("voice") or []
+    accepted_voice = [v for v in voice if v.get("status") == "accepted"]
+    active_voice = accepted_voice if accepted_voice else voice
+    primary_voice = active_voice[0] if active_voice else {
+        "pillar": "Architectural Clarity",
+        "example": "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass.",
+    }
+
+    taste_session = state.get("taste_check") or {}
+    questions = taste_session.get("questions") or []
+    answered = [q for q in questions if q.get("answer")]
+    versions = state.get("versions") or []
+
+    return {
+        "title": "Your brand so far",
+        "company_name": company_name,
+        "url": target_url,
+        "tagline": tagline,
+        "surface_polarity": {
+            "ink_hex": primary_ink,
+            "canvas_hex": canvas_bg,
+            "accent_hex": accent_hex,
+        },
+        "swatches": [
+            {
+                "id": c.get("id"),
+                "name": c.get("name"),
+                "hex": c.get("hex"),
+                "role": c.get("role"),
+                "status": c.get("status", "accepted"),
+                "guess": bool(c.get("is_guess", False)),
+            }
+            for c in colors[:6]
+        ],
+        "type_samples": [
+            {
+                "role": display_typo.get("role", "Display & Headlines"),
+                "family": display_typo.get("family", "Instrument Serif"),
+                "fallback": display_typo.get("fallback", "Georgia, serif"),
+                "weight": display_typo.get("weight", "400"),
+                "scale": display_typo.get("scale", "3.25rem / 1.06"),
+                "sample_text": f"{company_name} — {tagline[:72]}",
+            },
+            {
+                "role": body_typo.get("role", "UI & Body Copy"),
+                "family": body_typo.get("family", "Inter"),
+                "fallback": body_typo.get("fallback", "system-ui, sans-serif"),
+                "weight": body_typo.get("weight", "400 / 500"),
+                "scale": body_typo.get("scale", "1.0rem / 1.6"),
+                "sample_text": str(primary_voice.get("example") or "Every token is verified before release."),
+            },
+            {
+                "role": mono_typo.get("role", "Agent Specs & Tokens"),
+                "family": mono_typo.get("family", "JetBrains Mono"),
+                "fallback": mono_typo.get("fallback", "monospace"),
+                "weight": mono_typo.get("weight", "500"),
+                "scale": mono_typo.get("scale", "0.8125rem / 1.45"),
+                "sample_text": f"TOKEN: {accent_hex} // DISPLAY: {display_typo.get('family', 'Instrument Serif')}",
+            },
+        ],
+        "voice_pillar": primary_voice.get("pillar", "Architectural Clarity"),
+        "voice_sample": primary_voice.get("example", "Taste codified for every agent you run."),
+        "decisions": [
+            {
+                "question_id": q.get("id"),
+                "step": q.get("step"),
+                "topic": q.get("topic"),
+                "choice": q.get("answer"),
+                "choice_label": q.get("answer_label"),
+                "is_guess": q.get("answer") == "guess",
+                "is_both": q.get("answer") == "both",
+            }
+            for q in answered
+        ],
+        "answered_count": len(answered),
+        "total_questions": len(questions),
+        "version_count": len(versions),
+        "latest_version_number": versions[-1].get("version_number", len(versions)) if versions else 0,
+    }
+
+
+def build_taste_check_session(
+    state: dict[str, Any],
+    proposal: dict[str, Any] | None = None,
+    url: str | None = None,
+) -> dict[str, Any]:
+    """
+    Build a 6-question one-question-at-a-time taste check session with real colour swatches
+    and live typography samples, including 'Both on purpose' and 'Not sure, leave it as a guess'.
+    """
+    src = proposal if isinstance(proposal, dict) and proposal else state
+    staged_meta = state.get("staged_proposal_meta") or {}
+    company_name = str(
+        (proposal and proposal.get("company_name"))
+        or staged_meta.get("company_name")
+        or state.get("company_name")
+        or "Qontext"
+    )
+    target_url = str(
+        url
+        or (proposal and proposal.get("url"))
+        or staged_meta.get("url")
+        or state.get("url")
+        or "https://qontext.ai"
+    )
+
+    colors = list((src.get("colors") or []) + (state.get("colors") or []))
+    seen_hexes: list[dict[str, Any]] = []
+    seen_h_set: set[str] = set()
+    for c in colors:
+        hx = str(c.get("hex") or "").upper()
+        if re.match(r"^#[0-9A-F]{6}$", hx) and hx not in seen_h_set:
+            seen_h_set.add(hx)
+            seen_hexes.append(c)
+
+    c_dark = seen_hexes[0] if len(seen_hexes) >= 1 else {"name": "Obsidian Ink", "hex": "#0B0C0E", "role": "Primary Ink"}
+    c_light = seen_hexes[1] if len(seen_hexes) >= 2 else {"name": "Warm Alabaster", "hex": "#F7F5F0", "role": "Primary Canvas"}
+    c_accent_a = seen_hexes[2] if len(seen_hexes) >= 3 else {"name": "Signal Vermilion", "hex": "#FF4F1F", "role": "Primary Brand Accent"}
+    c_neutral = seen_hexes[3] if len(seen_hexes) >= 4 else {"name": "Graphite Slate", "hex": "#5C6068", "role": "Secondary Copy & Hairlines"}
+    c_accent_b = seen_hexes[4] if len(seen_hexes) >= 5 else {"name": "Process Cyan", "hex": "#00678A", "role": "Interactive Action Accent"}
+
+    # Ensure distinct accent swatches for comparison
+    if str(c_accent_a.get("hex")).upper() == str(c_accent_b.get("hex")).upper():
+        c_accent_b = {"name": "Electric Indigo", "hex": "#5E6AD2", "role": "Secondary Interactive Accent"}
+
+    typo = list((src.get("typography") or []) + (state.get("typography") or []))
+    t_display = typo[0] if len(typo) >= 1 else {
+        "role": "Display & Headlines",
+        "family": "Instrument Serif",
+        "fallback": "Georgia, serif",
+        "weight": "400",
+        "scale": "3.25rem / 1.06 line-height / -0.025em tracking",
+    }
+    t_body = typo[1] if len(typo) >= 2 else {
+        "role": "UI & Body Copy",
+        "family": "Inter",
+        "fallback": "system-ui, sans-serif",
+        "weight": "400 / 500 / 600",
+        "scale": "1.0rem / 1.6 line-height / -0.01em tracking",
+    }
+    t_mono = next(
+        (t for t in typo if "mono" in str(t.get("family", "")).lower()),
+        {
+            "role": "Agent Specs & Tokens",
+            "family": "JetBrains Mono",
+            "fallback": "monospace",
+            "weight": "500",
+            "scale": "0.8125rem / 1.45 line-height / 0em tracking",
+        },
+    )
+
+    display_fam_a = str(t_display.get("family") or "Instrument Serif")
+    display_fam_b = "Archivo" if display_fam_a.lower() != "archivo" else "Instrument Serif"
+
+    questions: list[dict[str, Any]] = [
+        {
+            "id": "tc-1-surface-polarity",
+            "step": 1,
+            "category": "colors",
+            "kind": "swatch",
+            "topic": "01 // Canvas & Surface Polarity",
+            "prompt": f"When agents build a hero or page shell for {company_name}, which surface polarity leads?",
+            "option_a": {
+                "key": "option_a",
+                "label": f"This: Editorial Light ({c_light.get('name', 'Warm Alabaster')})",
+                "description": f"85% {c_light.get('hex', '#F7F5F0')} light canvas anchored by {c_dark.get('hex', '#0B0C0E')} ink and 1px structural borders.",
+                "swatch": {
+                    "primary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "secondary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "accent_hex": str(c_accent_a.get("hex", "#FF4F1F")),
+                    "name": str(c_light.get("name", "Warm Alabaster")),
+                    "role": "Primary Light Canvas",
+                },
+                "type_sample": {
+                    "family": display_fam_a,
+                    "fallback": str(t_display.get("fallback", "Georgia, serif")),
+                    "weight": str(t_display.get("weight", "400")),
+                    "scale": "2.25rem / 1.06 / -0.025em",
+                    "text": f"{company_name} — Editorial Light Proof",
+                },
+            },
+            "option_b": {
+                "key": "option_b",
+                "label": f"That: High-Contrast Dark ({c_dark.get('name', 'Obsidian Ink')})",
+                "description": f"Deep {c_dark.get('hex', '#0B0C0E')} obsidian shell with {c_light.get('hex', '#F7F5F0')} foreground and translucent hairlines.",
+                "swatch": {
+                    "primary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "secondary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "accent_hex": str(c_accent_a.get("hex", "#FF4F1F")),
+                    "name": str(c_dark.get("name", "Obsidian Ink")),
+                    "role": "Primary Dark Canvas",
+                },
+                "type_sample": {
+                    "family": display_fam_a,
+                    "fallback": str(t_display.get("fallback", "Georgia, serif")),
+                    "weight": str(t_display.get("weight", "400")),
+                    "scale": "2.25rem / 1.06 / -0.025em",
+                    "text": f"{company_name} — Dark Terminal Proof",
+                },
+            },
+            "both_option": {
+                "key": "both",
+                "label": "Both on purpose",
+                "description": f"Keep both {c_light.get('hex', '#F7F5F0')} (editorial docs) and {c_dark.get('hex', '#0B0C0E')} (terminal/dark containers) as dual primary surfaces.",
+            },
+            "guess_option": {
+                "key": "guess",
+                "label": "Not sure, leave it as a guess",
+                "description": "Stage our best-fit surface polarity as a tentative guess (confidence 0.65) so you can revisit later.",
+            },
+            "answer": None,
+            "answer_label": None,
+            "version_id": None,
+        },
+        {
+            "id": "tc-2-accent-swatch",
+            "step": 2,
+            "category": "colors",
+            "kind": "swatch",
+            "topic": "02 // Primary Interactive Accent Swatch",
+            "prompt": f"Which accent swatch should trigger primary CTAs and focal agent highlights (<8% viewport)?",
+            "option_a": {
+                "key": "option_a",
+                "label": f"This: {c_accent_a.get('name', 'Signal Vermilion')} ({c_accent_a.get('hex', '#FF4F1F')})",
+                "description": f"High-signal warm trigger ({c_accent_a.get('hex', '#FF4F1F')}) reserved strictly for primary actions and active badges.",
+                "swatch": {
+                    "primary_hex": str(c_accent_a.get("hex", "#FF4F1F")),
+                    "secondary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "accent_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "name": str(c_accent_a.get("name", "Signal Vermilion")),
+                    "role": "Primary CTA & Signal Accent",
+                },
+                "type_sample": {
+                    "family": str(t_mono.get("family", "JetBrains Mono")),
+                    "fallback": "monospace",
+                    "weight": "600",
+                    "scale": "0.8125rem / 1.45 / uppercase",
+                    "text": f"CTA // {c_accent_a.get('hex', '#FF4F1F')} PRIMARY ACTION",
+                },
+            },
+            "option_b": {
+                "key": "option_b",
+                "label": f"That: {c_accent_b.get('name', 'Process Cyan')} ({c_accent_b.get('hex', '#00678A')})",
+                "description": f"Cool technical precision accent ({c_accent_b.get('hex', '#00678A')}) for interactive controls, links, and focus rings.",
+                "swatch": {
+                    "primary_hex": str(c_accent_b.get("hex", "#00678A")),
+                    "secondary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "accent_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "name": str(c_accent_b.get("name", "Process Cyan")),
+                    "role": "Interactive Control & Focus Accent",
+                },
+                "type_sample": {
+                    "family": str(t_mono.get("family", "JetBrains Mono")),
+                    "fallback": "monospace",
+                    "weight": "600",
+                    "scale": "0.8125rem / 1.45 / uppercase",
+                    "text": f"CTA // {c_accent_b.get('hex', '#00678A')} FOCUS TRIGGER",
+                },
+            },
+            "both_option": {
+                "key": "both",
+                "label": "Both on purpose",
+                "description": f"Codify {c_accent_a.get('hex', '#FF4F1F')} for primary focal CTAs and {c_accent_b.get('hex', '#00678A')} for secondary interactive states.",
+            },
+            "guess_option": {
+                "key": "guess",
+                "label": "Not sure, leave it as a guess",
+                "description": f"Keep {c_accent_a.get('hex', '#FF4F1F')} staged as an unconfirmed guess (confidence 0.65) in your palette.",
+            },
+            "answer": None,
+            "answer_label": None,
+            "version_id": None,
+        },
+        {
+            "id": "tc-3-display-typography",
+            "step": 3,
+            "category": "typography",
+            "kind": "type_sample",
+            "topic": "03 // Display Headline Specimen",
+            "prompt": f"Which display type specimen best carries {company_name}'s headline authority?",
+            "option_a": {
+                "key": "option_a",
+                "label": f"This: {display_fam_a} (Editorial High-Contrast)",
+                "description": f"Sentence-case {display_fam_a} headlines at {t_display.get('scale', '3.25rem / 1.06 line-height / -0.025em tracking')}.",
+                "swatch": {
+                    "primary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "secondary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "accent_hex": str(c_accent_a.get("hex", "#FF4F1F")),
+                    "name": display_fam_a,
+                    "role": "Display & Headlines",
+                },
+                "type_sample": {
+                    "family": display_fam_a,
+                    "fallback": "Georgia, serif",
+                    "weight": str(t_display.get("weight", "400")),
+                    "scale": "2.5rem / 1.06 line-height / -0.025em",
+                    "text": "Taste codified for every agent you run.",
+                },
+            },
+            "option_b": {
+                "key": "option_b",
+                "label": f"That: {display_fam_b} (Stretched Industrial Grotesque)",
+                "description": f"Stretched {display_fam_b} display type (125% width, weight 850, 0.94 line-height, -0.025em tracking).",
+                "swatch": {
+                    "primary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "secondary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "accent_hex": str(c_accent_b.get("hex", "#00678A")),
+                    "name": display_fam_b,
+                    "role": "Display & Headlines",
+                },
+                "type_sample": {
+                    "family": display_fam_b,
+                    "fallback": "system-ui, sans-serif",
+                    "weight": "850",
+                    "scale": "2.5rem / 0.94 line-height / -0.025em",
+                    "text": "Taste codified for every agent you run.",
+                },
+            },
+            "both_option": {
+                "key": "both",
+                "label": "Both on purpose",
+                "description": f"Pair {display_fam_a} for editorial storytelling with {display_fam_b} for product & proofing booth headers.",
+            },
+            "guess_option": {
+                "key": "guess",
+                "label": "Not sure, leave it as a guess",
+                "description": f"Leave {display_fam_a} as an inferred typography guess until your design team locks the font stack.",
+            },
+            "answer": None,
+            "answer_label": None,
+            "version_id": None,
+        },
+        {
+            "id": "tc-4-body-mono-pairing",
+            "step": 4,
+            "category": "typography",
+            "kind": "type_sample",
+            "topic": "04 // UI Body & Technical Spec Pairing",
+            "prompt": "How should agents balance proportional UI body copy and monospace token readouts?",
+            "option_a": {
+                "key": "option_a",
+                "label": f"This: {t_body.get('family', 'Inter')} Body + {t_mono.get('family', 'JetBrains Mono')} Specs",
+                "description": f"{t_body.get('family', 'Inter')} (1rem / 1.6) for 60ch prose, reserving {t_mono.get('family', 'JetBrains Mono')} strictly for hex codes & JSON.",
+                "swatch": {
+                    "primary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "secondary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "accent_hex": str(c_neutral.get("hex", "#5C6068")),
+                    "name": f"{t_body.get('family', 'Inter')} + {t_mono.get('family', 'JetBrains Mono')}",
+                    "role": "UI Body & Spec Hierarchy",
+                },
+                "type_sample": {
+                    "family": str(t_body.get("family", "Inter")),
+                    "fallback": "system-ui, sans-serif",
+                    "weight": "400 / 500",
+                    "scale": "0.95rem / 1.6 line-height / 65ch max",
+                    "text": "Keep prose between 55ch and 70ch with tabular-nums on every metric readout.",
+                },
+            },
+            "option_b": {
+                "key": "option_b",
+                "label": f"That: Monospace-Forward Spec Sheet ({t_mono.get('family', 'JetBrains Mono')})",
+                "description": f"Lead cards, eyebrows, kbd badges, and parameter tables in {t_mono.get('family', 'JetBrains Mono')} (0.8125rem / 1.45).",
+                "swatch": {
+                    "primary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "secondary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "accent_hex": str(c_accent_a.get("hex", "#FF4F1F")),
+                    "name": str(t_mono.get("family", "JetBrains Mono")),
+                    "role": "Technical Spec & Token Lead",
+                },
+                "type_sample": {
+                    "family": str(t_mono.get("family", "JetBrains Mono")),
+                    "fallback": "monospace",
+                    "weight": "500",
+                    "scale": "0.8125rem / 1.45 line-height / tabular-nums",
+                    "text": "SPEC // --brand-ink: #0B0C0E • CONTRAST >= 14:1 • 0 DRIFT",
+                },
+            },
+            "both_option": {
+                "key": "both",
+                "label": "Both on purpose",
+                "description": f"Enforce {t_body.get('family', 'Inter')} for longform narrative and {t_mono.get('family', 'JetBrains Mono')} for all data cards and eyebrows.",
+            },
+            "guess_option": {
+                "key": "guess",
+                "label": "Not sure, leave it as a guess",
+                "description": "Stage the proportional + monospace pairing as a tentative guess for agents to reference.",
+            },
+            "answer": None,
+            "answer_label": None,
+            "version_id": None,
+        },
+        {
+            "id": "tc-5-secondary-neutral",
+            "step": 5,
+            "category": "colors",
+            "kind": "swatch",
+            "topic": "05 // Structural Hairlines & Secondary Copy Swatch",
+            "prompt": "How should agents frame component cards, dividers, and secondary metadata?",
+            "option_a": {
+                "key": "option_a",
+                "label": f"This: Crisp Ink Borders ({c_dark.get('hex', '#0B0C0E')} + {c_neutral.get('name', 'Graphite Slate')})",
+                "description": f"Exposed 1px–2px structural borders in {c_dark.get('hex', '#0B0C0E')} with {c_neutral.get('hex', '#5C6068')} captions and zero drop shadows.",
+                "swatch": {
+                    "primary_hex": str(c_neutral.get("hex", "#5C6068")),
+                    "secondary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "accent_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "name": str(c_neutral.get("name", "Graphite Slate")),
+                    "role": "Secondary Copy & Structural Grid",
+                },
+                "type_sample": {
+                    "family": str(t_mono.get("family", "JetBrains Mono")),
+                    "fallback": "monospace",
+                    "weight": "500",
+                    "scale": "0.75rem / 1.4 / 1px solid grid",
+                    "text": f"BORDER: 1px solid {c_dark.get('hex', '#0B0C0E')} // CAPTION: {c_neutral.get('hex', '#5C6068')}",
+                },
+            },
+            "option_b": {
+                "key": "option_b",
+                "label": "That: Soft Tonal Surface Elevation (#E4E4E3 / #10B981 Pass)",
+                "description": "Separate sections via subtle surface contrast (#E4E4E3 booth vs. #FFFFFF sheet) and #10B981 verification badges.",
+                "swatch": {
+                    "primary_hex": "#10B981",
+                    "secondary_hex": "#E4E4E3",
+                    "accent_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "name": "Mint Verification & Booth Neutral",
+                    "role": "Semantic Pass & Tonal Elevation",
+                },
+                "type_sample": {
+                    "family": str(t_body.get("family", "Inter")),
+                    "fallback": "system-ui, sans-serif",
+                    "weight": "600",
+                    "scale": "0.875rem / 1.5",
+                    "text": "✓ VERIFIED SURFACE // 100/100 ON-BRAND PASS",
+                },
+            },
+            "both_option": {
+                "key": "both",
+                "label": "Both on purpose",
+                "description": f"Use {c_neutral.get('hex', '#5C6068')} structural hairlines on proof cards AND #10B981 for compliance pass states.",
+            },
+            "guess_option": {
+                "key": "guess",
+                "label": "Not sure, leave it as a guess",
+                "description": "Keep both neutral hairlines and semantic pass tokens marked as a guess.",
+            },
+            "answer": None,
+            "answer_label": None,
+            "version_id": None,
+        },
+        {
+            "id": "tc-6-voice-guardrail",
+            "step": 6,
+            "category": "voice",
+            "kind": "type_sample",
+            "topic": "06 // Verbal Cadence & Copy Guardrail Specimen",
+            "prompt": f"When copywriting agents draft launch posts or UI microcopy for {company_name}, which voice specimen wins?",
+            "option_a": {
+                "key": "option_a",
+                "label": "This: Architectural Clarity (Systems & Mechanisms)",
+                "description": "Lead with exact mechanisms, numeric constraints, and zero hype adjectives ('1px hairline grid', 'zero-drift MCP').",
+                "swatch": {
+                    "primary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "secondary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "accent_hex": str(c_accent_a.get("hex", "#FF4F1F")),
+                    "name": "Architectural Clarity",
+                    "role": "Technical & Systems Voice",
+                },
+                "type_sample": {
+                    "family": str(t_body.get("family", "Inter")),
+                    "fallback": "system-ui, sans-serif",
+                    "weight": "500",
+                    "scale": "1.0rem / 1.55 / <= 20 words",
+                    "text": "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass.",
+                },
+            },
+            "option_b": {
+                "key": "option_b",
+                "label": "That: Calm Editorial Authority (Short Punchy Clauses)",
+                "description": "Short, declarative sentences with rhythmic cadence, sentence-case headers, and zero exclamation marks.",
+                "swatch": {
+                    "primary_hex": str(c_dark.get("hex", "#0B0C0E")),
+                    "secondary_hex": str(c_light.get("hex", "#F7F5F0")),
+                    "accent_hex": str(c_accent_b.get("hex", "#00678A")),
+                    "name": "Calm Editorial Authority",
+                    "role": "Executive & Editorial Voice",
+                },
+                "type_sample": {
+                    "family": display_fam_a,
+                    "fallback": "Georgia, serif",
+                    "weight": "400",
+                    "scale": "1.25rem / 1.35 / declarative",
+                    "text": "Taste is the differentiator when anyone can generate volume. Your brand lives in software now.",
+                },
+            },
+            "both_option": {
+                "key": "both",
+                "label": "Both on purpose",
+                "description": "Adopt Calm Editorial Authority for headlines and Architectural Clarity for body copy and changelog specs.",
+            },
+            "guess_option": {
+                "key": "guess",
+                "label": "Not sure, leave it as a guess",
+                "description": "Save this voice pairing as a tentative guess so copy agents have a safe baseline.",
+            },
+            "answer": None,
+            "answer_label": None,
+            "version_id": None,
+        },
+    ]
+
+    return {
+        "session_id": f"tc-{uuid.uuid4().hex[:8]}",
+        "url": target_url,
+        "company_name": company_name,
+        "current_index": 0,
+        "total_questions": len(questions),
+        "answered_count": 0,
+        "completed": False,
+        "estimated_seconds": 35,
+        "questions": questions,
+    }
+
+
+def _record_brand_version(
+    state: dict[str, Any],
+    question: dict[str, Any],
+    choice: str,
+    choice_label: str,
+    summary: str,
+) -> dict[str, Any]:
+    """
+    Create and append an immutable brand version entry to `state["versions"]`
+    every time a taste-check question is answered.
+    """
+    versions: list[dict[str, Any]] = state.setdefault("versions", [])
+    version_number = len(versions) + 1
+    version_id = f"v{version_number}-{uuid.uuid4().hex[:6]}"
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    # Snapshot the brand tokens & metadata (excluding nested versions to keep state compact)
+    snapshot = {
+        "company_name": state.get("company_name"),
+        "url": state.get("url"),
+        "tagline": state.get("tagline"),
+        "summary": state.get("summary"),
+        "voice_id": state.get("voice_id"),
+        "logos": copy.deepcopy(state.get("logos", [])),
+        "colors": copy.deepcopy(state.get("colors", [])),
+        "typography": copy.deepcopy(state.get("typography", [])),
+        "voice": copy.deepcopy(state.get("voice", [])),
+        "examples": copy.deepcopy(state.get("examples", [])),
+        "rules": copy.deepcopy(state.get("rules", [])),
+    }
+
+    preview_so_far = build_brand_so_far_preview(state)
+
+    version_entry = {
+        "id": version_id,
+        "version_number": version_number,
+        "label": f"v{version_number} • {question.get('topic', 'Taste Check')} → {choice_label}",
+        "question_id": question.get("id"),
+        "step": question.get("step"),
+        "topic": question.get("topic"),
+        "choice": choice,
+        "choice_label": choice_label,
+        "summary": summary,
+        "created_at": created_at,
+        "preview": {
+            "company_name": preview_so_far["company_name"],
+            "surface_polarity": preview_so_far["surface_polarity"],
+            "swatches": preview_so_far["swatches"][:4],
+            "type_samples": preview_so_far["type_samples"][:2],
+            "voice_pillar": preview_so_far["voice_pillar"],
+        },
+        "snapshot": snapshot,
+    }
+    versions.append(version_entry)
+    if len(versions) > MAX_SAVED_VERSIONS:
+        del versions[:-MAX_SAVED_VERSIONS]
+    state["current_version"] = version_number
+    state["current_version_id"] = version_id
+    return version_entry
+
+
+def _upsert_taste_color(
+    state: dict[str, Any],
+    name: str,
+    hex_val: str,
+    role: str,
+    usage: str,
+    status: str = "accepted",
+    confidence: float = 0.96,
+    is_guess: bool = False,
+    insert_front: bool = False,
+) -> dict[str, Any]:
+    norm_hex = str(hex_val or "#0B0C0E").strip().upper()
+    if not re.match(r"^#[0-9A-F]{6}$", norm_hex):
+        norm_hex = "#0B0C0E"
+    colors: list[dict[str, Any]] = state.setdefault("colors", [])
+    existing = next((c for c in colors if str(c.get("hex", "")).upper() == norm_hex), None)
+    company_name = state.get("company_name", "Brand")
+
+    if existing is not None:
+        existing["name"] = name or existing.get("name") or "Brand Swatch"
+        existing["role"] = role or existing.get("role") or "Brand Token"
+        existing["usage"] = usage or existing.get("usage") or "Apply consistently across surfaces."
+        existing["status"] = status
+        existing["confidence"] = confidence
+        existing["is_guess"] = is_guess
+        suffix = " (Tentative Guess — verify before locking)" if is_guess else ""
+        existing["agent_guidance"] = _synthesize_default_guidance("colors", existing, company_name) + suffix
+        if insert_front and colors[0] is not existing:
+            colors.remove(existing)
+            colors.insert(0, existing)
+        return existing
+
+    new_item = {
+        "id": f"col-tc-{uuid.uuid4().hex[:6]}",
+        "name": name,
+        "hex": norm_hex,
+        "role": role,
+        "usage": usage,
+        "confidence": confidence,
+        "status": status,
+        "is_guess": is_guess,
+        "agent_guidance": "",
+    }
+    suffix = " (Tentative Guess — verify before locking)" if is_guess else ""
+    new_item["agent_guidance"] = _synthesize_default_guidance("colors", new_item, company_name) + suffix
+    if insert_front:
+        colors.insert(0, new_item)
+    else:
+        colors.append(new_item)
+    return new_item
+
+
+def _upsert_taste_typography(
+    state: dict[str, Any],
+    role: str,
+    family: str,
+    fallback: str,
+    weight: str,
+    scale: str,
+    usage: str,
+    status: str = "accepted",
+    is_guess: bool = False,
+    insert_front: bool = False,
+) -> dict[str, Any]:
+    typo_list: list[dict[str, Any]] = state.setdefault("typography", [])
+    existing = next(
+        (
+            t
+            for t in typo_list
+            if str(t.get("family", "")).strip().lower() == family.strip().lower()
+            or str(t.get("role", "")).strip().lower() == role.strip().lower()
+        ),
+        None,
+    )
+    company_name = state.get("company_name", "Brand")
+    suffix = " (Tentative Guess — confirm typographic specimen)" if is_guess else ""
+
+    if existing is not None:
+        existing["role"] = role
+        existing["family"] = family
+        existing["fallback"] = fallback
+        existing["weight"] = weight
+        existing["scale"] = scale
+        existing["usage"] = usage
+        existing["status"] = status
+        existing["is_guess"] = is_guess
+        existing["agent_guidance"] = _synthesize_default_guidance("typography", existing, company_name) + suffix
+        if insert_front and typo_list[0] is not existing:
+            typo_list.remove(existing)
+            typo_list.insert(0, existing)
+        return existing
+
+    new_item = {
+        "id": f"typ-tc-{uuid.uuid4().hex[:6]}",
+        "role": role,
+        "family": family,
+        "fallback": fallback,
+        "weight": weight,
+        "scale": scale,
+        "usage": usage,
+        "status": status,
+        "is_guess": is_guess,
+        "agent_guidance": "",
+    }
+    new_item["agent_guidance"] = _synthesize_default_guidance("typography", new_item, company_name) + suffix
+    if insert_front:
+        typo_list.insert(0, new_item)
+    else:
+        typo_list.append(new_item)
+    return new_item
+
+
+def apply_taste_check_answer(
+    state: dict[str, Any],
+    question_id: str,
+    choice: str,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """
+    Apply a single taste-check answer ('option_a', 'option_b', 'both', or 'guess') to the brand state,
+    update the live 'Your brand so far' tokens, advance to the next question, and save a new version.
+    """
+    if "taste_check" not in state or not isinstance(state.get("taste_check"), dict):
+        state["taste_check"] = build_taste_check_session(state)
+
+    session = state["taste_check"]
+    questions: list[dict[str, Any]] = session.get("questions") or []
+    if not questions:
+        session = build_taste_check_session(state)
+        state["taste_check"] = session
+        questions = session["questions"]
+
+    target_q = next((q for q in questions if q.get("id") == question_id), None)
+    if target_q is None:
+        # Also allow matching by step index like "1".."6"
+        target_q = next((q for q in questions if str(q.get("step")) == str(question_id)), None)
+    if target_q is None:
+        raise HTTPException(status_code=404, detail=f"Taste check question '{question_id}' not found")
+
+    opt_a = target_q.get("option_a") or {}
+    opt_b = target_q.get("option_b") or {}
+    both_opt = target_q.get("both_option") or {}
+    guess_opt = target_q.get("guess_option") or {}
+
+    if choice == "option_a":
+        choice_label = str(opt_a.get("label") or "This (Option A)")
+    elif choice == "option_b":
+        choice_label = str(opt_b.get("label") or "That (Option B)")
+    elif choice == "both":
+        choice_label = str(both_opt.get("label") or "Both on purpose")
+    else:
+        choice_label = str(guess_opt.get("label") or "Not sure, leave it as a guess")
+
+    is_guess = choice == "guess"
+    is_both = choice == "both"
+    target_status = "proposed" if is_guess else "accepted"
+    target_conf = 0.65 if is_guess else 0.98
+
+    q_id = str(target_q.get("id") or "")
+    chosen_opts = [opt_a, opt_b] if is_both else ([opt_b] if choice == "option_b" else [opt_a])
+
+    # Mutate brand tokens based on the question and choice so 'Your brand so far' updates live
+    for idx, opt in enumerate(chosen_opts):
+        sw = opt.get("swatch") or {}
+        ts = opt.get("type_sample") or {}
+        if target_q.get("category") == "colors" and sw.get("primary_hex"):
+            _upsert_taste_color(
+                state=state,
+                name=str(sw.get("name") or "Taste Swatch"),
+                hex_val=str(sw.get("primary_hex")),
+                role=str(sw.get("role") or "Brand Token") + (" (Dual Purpose)" if is_both else ""),
+                usage=str(opt.get("description") or "Selected during one-question-at-a-time taste check."),
+                status=target_status,
+                confidence=target_conf,
+                is_guess=is_guess,
+                insert_front=(idx == 0 and "surface" in q_id),
+            )
+        elif target_q.get("category") == "typography" and ts.get("family"):
+            role_name = str(sw.get("role") or "Display & Headlines")
+            if is_both and idx == 1:
+                role_name = f"Secondary {role_name}"
+            _upsert_taste_typography(
+                state=state,
+                role=role_name,
+                family=str(ts.get("family")),
+                fallback=str(ts.get("fallback") or "system-ui, sans-serif"),
+                weight=str(ts.get("weight") or "600"),
+                scale=str(ts.get("scale") or "2.5rem / 1.1"),
+                usage=str(opt.get("description") or "Selected during taste check."),
+                status=target_status,
+                is_guess=is_guess,
+                insert_front=(idx == 0 and "display" in q_id),
+            )
+        elif target_q.get("category") == "voice":
+            voice_list: list[dict[str, Any]] = state.setdefault("voice", [])
+            pillar_name = str(sw.get("name") or "Architectural Clarity")
+            example_text = str(ts.get("text") or "Taste codified for every agent you run.")
+            desc_text = str(opt.get("description") or "Speak with concrete precision.")
+            existing_v = next((v for v in voice_list if str(v.get("pillar", "")).lower() == pillar_name.lower()), None)
+            if existing_v:
+                existing_v["description"] = desc_text
+                existing_v["example"] = example_text
+                existing_v["status"] = target_status
+                existing_v["is_guess"] = is_guess
+            else:
+                new_v = {
+                    "id": f"voi-tc-{uuid.uuid4().hex[:6]}",
+                    "pillar": pillar_name,
+                    "description": desc_text,
+                    "example": example_text,
+                    "status": target_status,
+                    "is_guess": is_guess,
+                    "agent_guidance": "",
+                }
+                new_v["agent_guidance"] = _synthesize_default_guidance("voice", new_v, state.get("company_name", "Brand"))
+                voice_list.insert(0, new_v)
+
+    target_q["answer"] = choice
+    target_q["answer_label"] = choice_label
+    target_q["answered_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    # Recompute session progress and advance current_index to next unanswered question
+    answered_questions = [q for q in questions if q.get("answer")]
+    session["answered_count"] = len(answered_questions)
+    next_unanswered_idx = next((i for i, q in enumerate(questions) if not q.get("answer")), None)
+    if next_unanswered_idx is None:
+        session["completed"] = True
+        session["current_index"] = len(questions) - 1
+    else:
+        session["completed"] = False
+        session["current_index"] = next_unanswered_idx
+
+    summary_line = (
+        f"Taste Check ({target_q.get('step')}/{len(questions)}) {target_q.get('topic')}: "
+        f"chose '{choice_label}'"
+    )
+    state.setdefault("agent_steps", []).append(summary_line)
+
+    version_entry = _record_brand_version(
+        state=state,
+        question=target_q,
+        choice=choice,
+        choice_label=choice_label,
+        summary=summary_line,
+    )
+    target_q["version_id"] = version_entry["id"]
+    target_q["version_number"] = version_entry["version_number"]
+
+    return session, version_entry, build_brand_so_far_preview(state)
 
 
 def _log_gemini_failure(operation: str, model: str, exc: Exception, http_status: int | None = None) -> None:
@@ -2374,6 +3311,9 @@ def get_brand() -> dict[str, Any]:
         state = load_brand_state()
         return {
             "brand": state,
+            "taste_check": state.get("taste_check") or build_taste_check_session(state),
+            "brand_so_far": build_brand_so_far_preview(state),
+            "versions": state.get("versions") or [],
             "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
             "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
             "gradium_configured": bool(os.environ.get("GRADIUM_API_KEY", "").strip()),
@@ -2607,6 +3547,9 @@ def _iter_onboarding_pipeline(
         result_payload = {
             "brand": merged_state,
             "proposal": proposal,
+            "taste_check": merged_state.get("taste_check"),
+            "brand_so_far": build_brand_so_far_preview(merged_state),
+            "versions": merged_state.get("versions") or [],
             "source": source,
             "source_badge": source,
             "gemini_configured": gemini_configured,
@@ -2713,6 +3656,137 @@ def submit_onboarding_followup(req: FollowUpAnswerRequest, request: Request) -> 
         result["follow_up_questions"] = []
         result["signal_strength"] = "refined"
         return result
+
+
+@app.get("/api/onboard/taste-check")
+@app.get("/api/taste-check")
+def get_taste_check_session() -> dict[str, Any]:
+    """
+    QONTEXT-17: Return the active one-question-at-a-time taste check session (5-6 this-or-that
+    questions with real swatches and type samples, including 'Both on purpose' and
+    'Not sure, leave it as a guess'), the live 'Your brand so far' preview, and saved versions.
+    """
+    with STATE_LOCK:
+        state = load_brand_state()
+        if "taste_check" not in state or not isinstance(state.get("taste_check"), dict):
+            state["taste_check"] = build_taste_check_session(state)
+            save_brand_state(state)
+        session = state["taste_check"]
+        questions = session.get("questions") or []
+        curr_idx = int(session.get("current_index", 0))
+        current_question = questions[curr_idx] if 0 <= curr_idx < len(questions) else (questions[0] if questions else None)
+        return {
+            "taste_check": session,
+            "current_question": current_question,
+            "brand_so_far": build_brand_so_far_preview(state),
+            "versions": state.get("versions") or [],
+            "version_count": len(state.get("versions") or []),
+            "brand": state,
+        }
+
+
+@app.post("/api/onboard/taste-check/answer")
+@app.post("/api/taste-check/answer")
+def answer_taste_check_question(req: TasteCheckAnswerRequest) -> dict[str, Any]:
+    """
+    QONTEXT-17: Submit an answer to one taste-check question ('option_a', 'option_b',
+    'both' = 'Both on purpose', or 'guess' = 'Not sure, leave it as a guess').
+    Updates the live 'Your brand so far' preview and saves a new version for each answer.
+    """
+    started = time.monotonic()
+    with STATE_LOCK:
+        state = load_brand_state()
+        session, version_entry, brand_so_far = apply_taste_check_answer(
+            state=state,
+            question_id=req.question_id,
+            choice=req.choice,
+        )
+        save_brand_state(state)
+        questions = session.get("questions") or []
+        curr_idx = int(session.get("current_index", 0))
+        current_question = questions[curr_idx] if 0 <= curr_idx < len(questions) else None
+        elapsed_ms = round((time.monotonic() - started) * 1000, 2)
+        return {
+            "taste_check": session,
+            "current_question": current_question,
+            "version": version_entry,
+            "versions": state.get("versions") or [],
+            "version_count": len(state.get("versions") or []),
+            "brand_so_far": brand_so_far,
+            "brand": state,
+            "elapsed_ms": elapsed_ms,
+        }
+
+
+@app.post("/api/onboard/taste-check/reset")
+def reset_taste_check_session() -> dict[str, Any]:
+    """Rebuild a fresh 6-question taste-check session from the active/staged brand state."""
+    with STATE_LOCK:
+        state = load_brand_state()
+        state["taste_check"] = build_taste_check_session(state)
+        save_brand_state(state)
+        session = state["taste_check"]
+        questions = session.get("questions") or []
+        return {
+            "taste_check": session,
+            "current_question": questions[0] if questions else None,
+            "brand_so_far": build_brand_so_far_preview(state),
+            "versions": state.get("versions") or [],
+            "version_count": len(state.get("versions") or []),
+            "brand": state,
+        }
+
+
+@app.get("/api/brand/versions")
+def get_brand_versions() -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_brand_state()
+        versions = state.get("versions") or []
+        return {
+            "versions": versions,
+            "version_count": len(versions),
+            "current_version": state.get("current_version", len(versions)),
+            "current_version_id": state.get("current_version_id"),
+            "brand_so_far": build_brand_so_far_preview(state),
+        }
+
+
+@app.post("/api/brand/versions/{version_id}/restore")
+def restore_brand_version(version_id: str) -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_brand_state()
+        versions: list[dict[str, Any]] = state.get("versions") or []
+        target_v = next(
+            (
+                v
+                for v in versions
+                if str(v.get("id")) == version_id or f"v{v.get('version_number')}" == version_id
+            ),
+            None,
+        )
+        if target_v is None:
+            raise HTTPException(status_code=404, detail=f"Version '{version_id}' not found")
+        snap = target_v.get("snapshot") or {}
+        for k in ("company_name", "url", "tagline", "summary", "voice_id"):
+            if snap.get(k) is not None:
+                state[k] = copy.deepcopy(snap[k])
+        for sec in VALID_SECTIONS:
+            if isinstance(snap.get(sec), list):
+                state[sec] = copy.deepcopy(snap[sec])
+        state["current_version"] = target_v.get("version_number")
+        state["current_version_id"] = target_v.get("id")
+        state.setdefault("agent_steps", []).append(
+            f"Restored brand state to version v{target_v.get('version_number')} ({target_v.get('id')})"
+        )
+        save_brand_state(state)
+        return {
+            "restored_version": target_v,
+            "versions": state.get("versions") or [],
+            "version_count": len(state.get("versions") or []),
+            "brand_so_far": build_brand_so_far_preview(state),
+            "taste_check": state.get("taste_check"),
+            "brand": state,
+        }
 
 
 @app.post("/api/brand/guidance/enhance")
