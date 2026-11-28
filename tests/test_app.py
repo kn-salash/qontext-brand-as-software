@@ -38,6 +38,7 @@ def test_index_serves_brand_home_ui(client: TestClient) -> None:
     assert "Qontext" in resp.text
     assert "Logos, Lockups &amp; Mark Guidance" in resp.text
     assert "Exemplary Work &amp; Reference Patterns" in resp.text
+    assert "followUpContainer" in resp.text
 
 
 def test_get_brand_initializes_all_brand_home_sections_with_guidance(client: TestClient) -> None:
@@ -88,6 +89,9 @@ def test_update_brand_meta_and_reset(client: TestClient) -> None:
     assert updated["company_name"] == "Qontext Studio"
     assert updated["url"] == "https://qontext.studio"
     assert updated["tagline"] == "Living brand infrastructure"
+
+    invalid_url = client.put("/api/brand/meta", json={"url": "not_a_valid_domain"})
+    assert invalid_url.status_code == 422
 
     reset_resp = client.post("/api/brand/reset")
     assert reset_resp.status_code == 200
@@ -141,7 +145,19 @@ def test_crud_across_all_brand_home_sections(client: TestClient) -> None:
     assert patch_color.json()["item"]["hex"] == "#1D4ED8"
     assert patch_color.json()["item"]["agent_guidance"] == "Bind to --brand-focus-ring with 2px offset."
 
-    # 4. Add an example
+    # 4. Add typography, voice, example, rule
+    add_typo = client.post(
+        "/api/brand/typography",
+        json={"role": "Caption", "family": "Inter", "weight": "400", "scale": "0.75rem / 1.4"},
+    )
+    assert add_typo.status_code == 200
+
+    add_voice = client.post(
+        "/api/brand/voice",
+        json={"pillar": "Zero Fluff", "description": "Direct statements", "example": "Ship now."},
+    )
+    assert add_voice.status_code == 200
+
     add_example = client.post(
         "/api/brand/examples",
         json={
@@ -155,13 +171,33 @@ def test_crud_across_all_brand_home_sections(client: TestClient) -> None:
     assert add_example.status_code == 200
     ex_id = add_example.json()["item"]["id"]
 
+    add_rule = client.post(
+        "/api/brand/rules",
+        json={"category": "Accessibility", "do": "Maintain AA contrast", "dont": "Never use low-contrast grey"},
+    )
+    assert add_rule.status_code == 200
+
     # 5. Delete the example
     del_resp = client.delete(f"/api/brand/examples/{ex_id}")
     assert del_resp.status_code == 200
     assert del_resp.json()["deleted"] == ex_id
 
 
-def test_onboard_url_heuristic_fallback(client: TestClient) -> None:
+def test_onboard_url_stages_proposals_and_preserves_accepted_brand_items(client: TestClient) -> None:
+    """
+    Verify QONTEXT-5: Onboarding must stage proposals as 'proposed', never overwrite accepted items,
+    and ask 2-3 follow-up questions when signals are weak.
+    """
+    initial_brand = client.get("/api/brand").json()["brand"]
+    initial_company = initial_brand["company_name"]
+    initial_accepted_by_sec = {
+        sec: [item["id"] for item in initial_brand[sec] if item["status"] == "accepted"]
+        for sec in ("logos", "colors", "typography", "voice", "examples", "rules")
+    }
+    total_initial_accepted = sum(len(ids) for ids in initial_accepted_by_sec.values())
+    assert total_initial_accepted > 0
+
+    # Onboard a new URL with weak signals (fetch_live=False -> no HTML tokens)
     resp = client.post(
         "/api/onboard/url",
         json={"url": "acme-design.io", "notes": "Minimal industrial aesthetic", "fetch_live": False},
@@ -169,12 +205,123 @@ def test_onboard_url_heuristic_fallback(client: TestClient) -> None:
     assert resp.status_code == 200
     data = resp.json()
     assert data["source"] == "heuristic"
+    assert data["signal_strength"] == "weak"
+    assert 2 <= len(data["follow_up_questions"]) <= 3
+    assert data["merge_counts"]["kept_accepted"] == total_initial_accepted
+    assert data["merge_counts"]["staged_proposed"] > 0
+
     brand = data["brand"]
-    assert brand["url"] == "https://acme-design.io"
+    # Curated company identity is preserved when accepted items exist
+    assert brand["company_name"] == initial_company
+    assert brand["staged_proposal_meta"]["url"] == "https://acme-design.io"
+
     for sec in ("logos", "colors", "typography", "voice", "examples", "rules"):
-        assert len(brand[sec]) >= 1
-        for item in brand[sec]:
+        items = brand[sec]
+        current_accepted_ids = [item["id"] for item in items if item["status"] == "accepted"]
+        proposed_items = [item for item in items if item["status"] == "proposed"]
+        # Every previously accepted item is still present and accepted
+        assert current_accepted_ids == initial_accepted_by_sec[sec]
+        # New onboarding items are staged as 'proposed'
+        assert len(proposed_items) >= 1
+        for item in items:
             assert item["agent_guidance"]
+
+
+def test_onboard_preserves_accepted_stripe_brand_on_re_onboard(client: TestClient) -> None:
+    """
+    Specifically test when Stripe is the live accepted brand: running onboarding for another URL
+    must keep all accepted Stripe items and stage new ones as 'proposed'.
+    """
+    client.post("/api/presets/stripe-com/load")
+    client.post("/api/brand/accept-all", json={})
+
+    stripe_state = client.get("/api/brand").json()["brand"]
+    assert stripe_state["company_name"] == "Stripe"
+    stripe_accepted_colors = {c["hex"] for c in stripe_state["colors"] if c["status"] == "accepted"}
+    assert "#635BFF" in stripe_accepted_colors
+
+    # Run onboarding for a different URL
+    onboard_resp = client.post(
+        "/api/onboard/url",
+        json={"url": "https://new-startup.io", "fetch_live": False},
+    )
+    assert onboard_resp.status_code == 200
+    merged_brand = onboard_resp.json()["brand"]
+
+    # Stripe identity and accepted items remain intact
+    assert merged_brand["company_name"] == "Stripe"
+    after_accepted_colors = {c["hex"] for c in merged_brand["colors"] if c["status"] == "accepted"}
+    assert stripe_accepted_colors.issubset(after_accepted_colors)
+
+    # Proposed items from new-startup.io are staged alongside accepted Stripe items
+    proposed_colors = [c for c in merged_brand["colors"] if c["status"] == "proposed"]
+    assert len(proposed_colors) >= 1
+
+
+def test_onboard_strong_signals_vs_weak_signals_followup_questions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rich_html = """
+    <html>
+      <head>
+        <title>Kinetix Systems — Precision Robotics</title>
+        <meta name="description" content="Deterministic motion control infrastructure for industrial teams." />
+        <meta name="theme-color" content="#FF4F1F" />
+        <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600&family=Inter:wght@400" rel="stylesheet" />
+        <style>
+          body { font-family: 'Space Grotesk', sans-serif; color: #0B0C0E; background: #F7F5F0; border-color: #10B981; }
+        </style>
+      </head>
+      <body>
+        <h1>Deterministic robotics control at microsecond scale</h1>
+      </body>
+    </html>
+    """
+
+    class DummyHtmlResp:
+        status_code = 200
+        text = rich_html
+
+    monkeypatch.setattr(main_module.httpx.Client, "get", lambda self, url, **kw: DummyHtmlResp())
+
+    strong_resp = client.post(
+        "/api/onboard/url",
+        json={"url": "https://kinetix.dev", "fetch_live": True},
+    )
+    assert strong_resp.status_code == 200
+    strong_data = strong_resp.json()
+    assert strong_data["signal_strength"] == "strong"
+    assert strong_data["follow_up_questions"] == []
+
+    # Now test answering follow-up questions via /api/onboard/followup after a weak-signal run
+    weak_resp = client.post(
+        "/api/onboard/url",
+        json={"url": "https://sparse-site.io", "fetch_live": False},
+    )
+    assert weak_resp.status_code == 200
+    questions = weak_resp.json()["follow_up_questions"]
+    assert 2 <= len(questions) <= 3
+
+    followup_resp = client.post(
+        "/api/onboard/followup",
+        json={
+            "answers": {
+                questions[0]["id"]: "Use #10B981 emerald accent on #0B0C0E dark canvas",
+                questions[1]["id"]: "Space Grotesk display with JetBrains Mono specs",
+            }
+        },
+    )
+    assert followup_resp.status_code == 200
+    followup_data = followup_resp.json()
+    assert followup_data["signal_strength"] == "refined"
+    assert followup_data["follow_up_questions"] == []
+    # Check that accepted items were still preserved and new hex from answer was incorporated in proposals
+    proposed_hexes = {c["hex"] for c in followup_data["brand"]["colors"] if c["status"] == "proposed"}
+    assert "#10B981" in proposed_hexes
+
+    # Empty follow-up answers returns 422
+    empty_followup = client.post("/api/onboard/followup", json={"answers": {}})
+    assert empty_followup.status_code == 422
 
 
 def test_onboard_url_with_mocked_gemini(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,6 +332,18 @@ def test_onboard_url_with_mocked_gemini(client: TestClient, monkeypatch: pytest.
         "company_name": "Veloce AI",
         "tagline": "Autonomous design engineering.",
         "summary": "Crisp monochrome grid with kinetic emerald highlights.",
+        "follow_up_questions": [
+            {
+                "id": "q1",
+                "topic": "Dark Mode Polarity",
+                "question": "Should dark mode be the default surface across marketing and docs?",
+            },
+            {
+                "id": "q2",
+                "topic": "Code Block Style",
+                "question": "Which monospace font should agents bind to terminal specimens?",
+            },
+        ],
         "logos": [
             {
                 "name": "Veloce Vector Crest",
@@ -274,9 +433,18 @@ def test_onboard_url_with_mocked_gemini(client: TestClient, monkeypatch: pytest.
     assert resp.status_code == 200
     data = resp.json()
     assert data["source"] == "gemini"
-    assert data["brand"]["company_name"] == "Veloce AI"
-    assert data["brand"]["logos"][0]["name"] == "Veloce Vector Crest"
-    assert data["brand"]["examples"][0]["title"] == "Veloce Hero Block"
+    assert data["proposal"]["company_name"] == "Veloce AI"
+    assert len(data["follow_up_questions"]) == 2
+
+    # Accepted seed items are kept AND Veloce AI items are staged as proposed
+    brand = data["brand"]
+    proposed_logo_names = [l["name"] for l in brand["logos"] if l["status"] == "proposed"]
+    accepted_logo_names = [l["name"] for l in brand["logos"] if l["status"] == "accepted"]
+    assert "Veloce Vector Crest" in proposed_logo_names
+    assert "Primary Geometric Glyph" in accepted_logo_names
+
+    proposed_example_titles = [e["title"] for e in brand["examples"] if e["status"] == "proposed"]
+    assert "Veloce Hero Block" in proposed_example_titles
 
 
 def test_enhance_guidance_endpoint_heuristic_and_mocked_gemini(

@@ -6,7 +6,7 @@ Built from scratch at the hackathon by Gemini agents working the Queueboard queu
 
 Qontext turns a company's brand into a living software system that humans shape and AI agents put to work:
 1. **Brand Home (`/` & `/api/brand`)**: A living workspace storing **Logos & Marks**, **Colour System**, **Typography Hierarchy**, **Tone of Voice Pillars**, **Exemplary Work & Snippets**, and **Do / Don't Guardrails**—each equipped with explicit, editable **Guidance for Agents** (`agent_guidance`).
-2. **Agent-Driven URL Onboarding (`/api/onboard/url`)**: Point Qontext at any company website URL to extract HTML signals and synthesize a complete brand system via Gemini (`GEMINI_MODEL`, default `gemini-3.8-flash`) with a deterministic heuristic fallback when no API key is configured.
+2. **Agent-Driven URL Onboarding (`/api/onboard/url` & `/api/onboard/followup`)**: Point Qontext at any company website URL to extract HTML signals and synthesize candidate brand items via Gemini (`GEMINI_MODEL`, default `gemini-3.8-flash`) with a deterministic heuristic fallback when no API key is configured. Onboarding merges new items as `proposed` for review while preserving all `accepted` brand items, and surfaces 2–3 targeted follow-up questions when a site's HTML signals are weak.
 3. **AI Guidance Sharpener & MCP / Prompt Export (`/api/brand/guidance/enhance`, `/api/brand/export`)**: Refine per-item agent instructions with Gemini and export the active system as an Agent System Prompt (`.md`), CSS Custom Properties, or an MCP JSON resource (`qontext://brand/{id}/system`).
 
 ## How to Run
@@ -31,3 +31,4 @@ python -m pytest -q -x
 ## Completed Features
 
 - **QONTEXT-1**: FastAPI backend + responsive single-page Brand Home frontend (`app/static/index.html`, `app/static/app.js`, `app/static/styles.css`). JSON-persisted brand state (`app/state/brand_state.json`) seeded from `app/data/seed_brands.json` covering logos, colours, typography, tone of voice, examples, and guardrails—each with editable agent guidance, preset switching, URL onboarding, live specimen preview, MCP/Markdown/CSS export, `GET /healthz`, and full pytest coverage in `tests/test_app.py`.
+- **QONTEXT-5**: Non-destructive onboarding proposal staging (`merge_onboarding_proposal` in `app/main.py`) that merges extracted items as `proposed` for review without overwriting existing `accepted` brand items or curated brand metadata. Added HTML signal strength evaluation (`evaluate_signal_strength`) that asks 2–3 follow-up questions when site signals are weak, `POST /api/onboard/followup` + UI panel to refine proposals from user answers, and expanded `tests/test_app.py` covering every endpoint with mocked Gemini.
