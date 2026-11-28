@@ -1,0 +1,488 @@
+{
+  "presets": [
+    {
+      "id": "qontext-ai",
+      "url": "https://qontext.ai",
+      "company_name": "Qontext",
+      "tagline": "Brand as Software — the one place every agent reads to make anything feel unmistakably like your company.",
+      "summary": "Precision-crafted editorial aesthetic blending Swiss grids with warm architectural neutrality and high-contrast monochrome discipline.",
+      "logos": [
+        {
+          "id": "log-1",
+          "name": "Primary Geometric Glyph",
+          "variant": "Primary Mark (Dark on Light)",
+          "svg": "<svg viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"14\" fill=\"#0B0C0E\"/><circle cx=\"30\" cy=\"30\" r=\"12\" stroke=\"#F7F5F0\" stroke-width=\"5\"/><path d=\"M39 39L49 49\" stroke=\"#FF4F1F\" stroke-width=\"5\" stroke-linecap=\"round\"/></svg>",
+          "background": "#F7F5F0",
+          "clearspace": "Minimum 16px clearspace (0.5x glyph width); minimum render size 24px.",
+          "usage": "Primary navigation header, documentation mastheads, and default light-surface brand attribution.",
+          "agent_guidance": "Always render the SVG vector directly with intact aspect ratio (1:1). Do not recolor the #FF4F1F signal tail or place on busy photographic backgrounds without a solid #F7F5F0 pill.",
+          "status": "accepted"
+        },
+        {
+          "id": "log-2",
+          "name": "Inverted Monograph Mark",
+          "variant": "Inverted Mark (Light on Dark)",
+          "svg": "<svg viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"14\" fill=\"#F7F5F0\" stroke=\"#262930\" stroke-width=\"2\"/><circle cx=\"30\" cy=\"30\" r=\"12\" stroke=\"#0B0C0E\" stroke-width=\"5\"/><path d=\"M39 39L49 49\" stroke=\"#FF4F1F\" stroke-width=\"5\" stroke-linecap=\"round\"/></svg>",
+          "background": "#0B0C0E",
+          "clearspace": "Minimum 16px clearspace on all sides; pair with 14px JetBrains Mono wordmark.",
+          "usage": "Dark mode shells, terminal badges, MCP server cards, and dark presentation title slides.",
+          "agent_guidance": "Use exclusively on dark containers (#0B0C0E to #181A1F). Never apply drop shadows or outer glows around the container.",
+          "status": "accepted"
+        },
+        {
+          "id": "log-3",
+          "name": "Signal Beacon Badge",
+          "variant": "Compact Agent Stamp",
+          "svg": "<svg viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"32\" cy=\"32\" r=\"24\" fill=\"#FF4F1F\"/><circle cx=\"30\" cy=\"30\" r=\"10\" stroke=\"#F7F5F0\" stroke-width=\"4.5\"/><path d=\"M38 38L46 46\" stroke=\"#0B0C0E\" stroke-width=\"4.5\" stroke-linecap=\"round\"/></svg>",
+          "background": "#141619",
+          "clearspace": "8px minimum padding inside avatar frames or 16x16 favicon slots.",
+          "usage": "Favicons, agent verification avatars, and live compliance stamps.",
+          "agent_guidance": "Reserve for compact 16px–32px contexts where full lockups lose legibility. Never scale above 48px.",
+          "status": "proposed"
+        }
+      ],
+      "colors": [
+        {
+          "id": "col-1",
+          "name": "Obsidian Ink",
+          "hex": "#0B0C0E",
+          "role": "Primary Background / Display Text",
+          "usage": "Primary typographic ink and dark surface anchor. Never use pure #000000 on large surfaces.",
+          "agent_guidance": "Use as primary text color on light surfaces (--brand-obsidian-ink) and primary background for dark terminal panels. Guarantee >= 14:1 contrast with Warm Alabaster.",
+          "confidence": 0.98,
+          "status": "accepted"
+        },
+        {
+          "id": "col-2",
+          "name": "Warm Alabaster",
+          "hex": "#F7F5F0",
+          "role": "Canvas Surface",
+          "usage": "Default light mode canvas and editorial backdrop for high-contrast reading.",
+          "agent_guidance": "Default page background for editorial pages, documentation, and brand workspaces. Avoid sterile #FFFFFF except inside elevated interactive cards.",
+          "confidence": 0.95,
+          "status": "accepted"
+        },
+        {
+          "id": "col-3",
+          "name": "Signal Vermilion",
+          "hex": "#FF4F1F",
+          "role": "Brand Accent / Interactive Trigger",
+          "usage": "Use sparingly (< 8% of viewport) for primary CTAs, active agent indicators, and key structural markers.",
+          "agent_guidance": "Cap usage at 1 focal action per viewport or section. Never use for warning/error banners or large card background fills.",
+          "confidence": 0.94,
+          "status": "proposed"
+        },
+        {
+          "id": "col-4",
+          "name": "Graphite Slate",
+          "hex": "#5C6068",
+          "role": "Secondary Copy & Hairlines",
+          "usage": "Metadata, technical specs, captions, and 1px structural borders at 18% opacity.",
+          "agent_guidance": "Apply to secondary labels, timestamps, and helper copy. For borders, use rgba(11, 12, 14, 0.12) to maintain crisp Swiss grid lines.",
+          "confidence": 0.92,
+          "status": "accepted"
+        },
+        {
+          "id": "col-5",
+          "name": "Mint Verification",
+          "hex": "#10B981",
+          "role": "Semantic Compliance Pass",
+          "usage": "Used exclusively for brand guardrails passed and live agent sync confirmation.",
+          "agent_guidance": "Restrict to status pills, confidence meters >= 90%, and verification checkmarks. Do not mix with Signal Vermilion inside the same button.",
+          "confidence": 0.90,
+          "status": "proposed"
+        }
+      ],
+      "typography": [
+        {
+          "id": "typ-1",
+          "role": "Display & Headlines",
+          "family": "Instrument Serif",
+          "fallback": "Georgia, serif",
+          "weight": "400",
+          "scale": "3.25rem / 1.06 line-height / -0.025em tracking",
+          "usage": "Hero statements and editorial section headers. Always set in sentence case with tight tracking.",
+          "agent_guidance": "Apply to H1 and H2 editorial statements. Never bold or set in ALL CAPS; let the high-contrast serif letterforms carry visual authority.",
+          "status": "accepted"
+        },
+        {
+          "id": "typ-2",
+          "role": "UI & Body Copy",
+          "family": "Inter",
+          "fallback": "system-ui, -apple-system, sans-serif",
+          "weight": "400 / 500 / 600",
+          "scale": "0.95rem / 1.6 line-height / -0.01em tracking",
+          "usage": "Core interface controls, documentation paragraphs, and component labels.",
+          "agent_guidance": "Keep line length between 55ch and 70ch for body copy. Use weight 500 for interactive controls and 600 for card subheadings.",
+          "status": "accepted"
+        },
+        {
+          "id": "typ-3",
+          "role": "Agent Specs & Tokens",
+          "family": "JetBrains Mono",
+          "fallback": "monospace",
+          "weight": "500",
+          "scale": "0.8125rem / 1.45 line-height / 0em tracking",
+          "usage": "Hex codes, CSS tokens, MCP payloads, and confidence metrics.",
+          "agent_guidance": "Mandatory for all token identifiers, JSON payloads, CSS variables, and numerical metrics. Enables tabular-nums alignment.",
+          "status": "proposed"
+        }
+      ],
+      "voice": [
+        {
+          "id": "voi-1",
+          "pillar": "Architectural Clarity",
+          "description": "Speak with the precision of a principal designer and systems engineer. Name exact mechanisms rather than abstract promises.",
+          "example": "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass.",
+          "agent_guidance": "Replace vague adjectives ('seamless', 'powerful', 'intuitive') with concrete nouns and measurable specifications ('1px hairline grid', 'zero-drift MCP tokens').",
+          "status": "accepted"
+        },
+        {
+          "id": "voi-2",
+          "pillar": "Opinionated Taste",
+          "description": "Take a clear stance on craft. Avoid hedging qualifiers like 'sort of', 'maybe', or generic SaaS superlatives.",
+          "example": "Taste is the differentiator when anyone can generate volume.",
+          "agent_guidance": "Write declarative sentences under 22 words. Open sections with a clear point of view rather than rhetorical questions.",
+          "status": "accepted"
+        },
+        {
+          "id": "voi-3",
+          "pillar": "Calm Authority",
+          "description": "Short, declarative sentences with rhythmic cadence. Let concrete contrast carry the excitement rather than exclamation marks.",
+          "example": "Your brand lives in software now. Agents read it before they write a single line.",
+          "agent_guidance": "Zero exclamation marks in product UI or landing copy. Use period-separated short clauses for punchy rhythm.",
+          "status": "proposed"
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-1",
+          "title": "Hero Section — Landing Page Masthead",
+          "category": "Landing Page UI",
+          "description": "Editorial split header combining an Instrument Serif headline, monospace system badge, and a single Signal Vermilion CTA on Warm Alabaster.",
+          "snippet": "<section class=\"bg-[#F7F5F0] text-[#0B0C0E] p-10 border border-[#0B0C0E]/15\">\n  <span class=\"font-mono text-xs uppercase tracking-widest text-[#FF4F1F]\">MCP // BRAND SYSTEM v2.4</span>\n  <h1 class=\"font-serif text-5xl tracking-tight mt-3\">Taste codified for every agent you run.</h1>\n  <p class=\"text-[#5C6068] mt-4 max-w-xl\">Turn scattered guidelines into living design tokens, voice pillars, and executable guardrails.</p>\n</section>",
+          "agent_guidance": "Follow this exact 3-tier hierarchy for hero blocks: 12px monospace eyebrow in #FF4F1F, 48px+ Instrument Serif sentence-case headline, and 15px Graphite Slate body capped at 60ch.",
+          "status": "accepted"
+        },
+        {
+          "id": "ex-2",
+          "title": "Product Launch Note — Changelog & Social",
+          "category": "Editorial Copy",
+          "description": "Concise release announcement demonstrating Calm Authority and Architectural Clarity without marketing fluff.",
+          "snippet": "Qontext 2.0 is live.\n\nPoint our onboarding agent at any URL to extract colour tokens, typographic scales, and voice guardrails in 4 seconds. Review item-by-item, then expose your system via MCP so Claude, Cursor, and Gemini build unmistakably like your team.",
+          "agent_guidance": "Lead with what shipped in the first 5 words. Follow with a two-sentence mechanism + outcome paragraph. Never use emojis or 'We are thrilled to announce'.",
+          "status": "accepted"
+        },
+        {
+          "id": "ex-3",
+          "title": "Specification Card — Token Inspection Drawer",
+          "category": "Component Pattern",
+          "description": "Swiss-grid data card using 1px structural borders, tabular monospace readouts, and explicit agent usage guidance.",
+          "snippet": "TOKEN: --brand-signal-vermilion (#FF4F1F)\nROLE: Primary Interactive Trigger (<8% viewport)\nAGENT RULE: Reserve strictly for primary action buttons and active node indicators.",
+          "agent_guidance": "When generating dashboard cards or technical callouts, separate metadata rows with 1px solid rgba(11,12,14,0.1) hairlines and align keys in uppercase JetBrains Mono.",
+          "status": "proposed"
+        }
+      ],
+      "rules": [
+        {
+          "id": "rul-1",
+          "category": "Typography",
+          "do": "Pair high-contrast editorial serif headlines in sentence case with crisp monospace technical annotations.",
+          "dont": "Never set headlines in ALL CAPS or combine more than two font families inside a single card.",
+          "agent_guidance": "Validate all generated H1/H2 elements for sentence casing and check that font-family tokens strictly reference Display, Body, or Mono roles.",
+          "status": "accepted"
+        },
+        {
+          "id": "rul-2",
+          "category": "Colour & Surfaces",
+          "do": "Anchor layouts in Obsidian Ink (#0B0C0E) or Warm Alabaster (#F7F5F0) with 1px structural borders.",
+          "dont": "Never apply multi-stop neon gradients or use Signal Vermilion (#FF4F1F) for large background fills.",
+          "agent_guidance": "Reject any CSS rule that sets background-color: #FF4F1F on containers wider than 240px or uses linear-gradient with off-palette hues.",
+          "status": "accepted"
+        },
+        {
+          "id": "rul-3",
+          "category": "Voice & Copy",
+          "do": "Lead with concrete verbs and measurable design constraints ('1.06 line-height', '8% accent budget').",
+          "dont": "Avoid breathless AI buzzwords ('revolutionary', 'unleash', 'supercharge', 'magic') or exclamation points.",
+          "agent_guidance": "Run a lexical check before emitting copy: strip banned hype words ('supercharge', 'unleash', 'seamless', 'game-changing') and replace '!' with '.'.",
+          "status": "proposed"
+        },
+        {
+          "id": "rul-4",
+          "category": "Layout & Spacing",
+          "do": "Maintain generous whitespace and align elements to an explicit 8px structural grid.",
+          "dont": "Do not center-align long body paragraphs or crowd cards with decorative drop shadows.",
+          "agent_guidance": "Enforce left-aligned text for any block over 120 characters and use border: 1px solid instead of box-shadow blur > 4px.",
+          "status": "proposed"
+        }
+      ]
+    },
+    {
+      "id": "linear-app",
+      "url": "https://linear.app",
+      "company_name": "Linear",
+      "tagline": "Purpose-built tool for planning and building products with relentless speed and craft.",
+      "summary": "Deep space dark mode interface with subtle metallic hairlines, indigo-violet precision accents, and crisp geometric typography.",
+      "logos": [
+        {
+          "id": "log-l1",
+          "name": "Linear Sliced Sphere",
+          "variant": "Primary Dark Mode Glyph",
+          "svg": "<svg viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"14\" fill=\"#08090A\" stroke=\"#27292D\" stroke-width=\"2\"/><circle cx=\"32\" cy=\"32\" r=\"16\" stroke=\"#5E6AD2\" stroke-width=\"4\"/><path d=\"M20 40L40 20\" stroke=\"#F7F8F8\" stroke-width=\"4\" stroke-linecap=\"round\"/></svg>",
+          "background": "#08090A",
+          "clearspace": "Minimum 12px padding around glyph; always render on dark #08090A or #141517 surfaces.",
+          "usage": "Application sidebar crest, command palette header, and documentation navbar.",
+          "agent_guidance": "Render strictly on dark backgrounds. Keep diagonal slice crisp without anti-aliasing blur.",
+          "status": "proposed"
+        }
+      ],
+      "colors": [
+        {
+          "id": "col-l1",
+          "name": "Void Carbon",
+          "hex": "#08090A",
+          "role": "Primary Canvas",
+          "usage": "Core dark application shell and primary background.",
+          "agent_guidance": "Use as root background for all pages. Never invert to a light background unless generating print specs.",
+          "confidence": 0.99,
+          "status": "proposed"
+        },
+        {
+          "id": "col-l2",
+          "name": "Elevated Graphite",
+          "hex": "#141517",
+          "role": "Panel & Card Surface",
+          "usage": "Secondary containers with 1px rgba(255,255,255,0.08) borders.",
+          "agent_guidance": "Apply to modals, issue cards, and command palettes paired with a 1px translucent top highlight.",
+          "confidence": 0.96,
+          "status": "proposed"
+        },
+        {
+          "id": "col-l3",
+          "name": "Electric Indigo",
+          "hex": "#5E6AD2",
+          "role": "Brand Accent",
+          "usage": "Primary interactive focus rings, active states, and key buttons.",
+          "agent_guidance": "Use for primary CTA fills and keyboard focus outlines. Maintain high contrast with #F7F8F8 text.",
+          "confidence": 0.97,
+          "status": "proposed"
+        },
+        {
+          "id": "col-l4",
+          "name": "Alabaster Mist",
+          "hex": "#F7F8F8",
+          "role": "Primary Foreground",
+          "usage": "High-contrast headings and primary interface labels.",
+          "agent_guidance": "Use for primary titles and active navigation items; dim to 65% opacity for secondary metadata.",
+          "confidence": 0.95,
+          "status": "proposed"
+        }
+      ],
+      "typography": [
+        {
+          "id": "typ-l1",
+          "role": "Display & UI",
+          "family": "Inter Display",
+          "fallback": "Inter, -apple-system, sans-serif",
+          "weight": "500 / 600",
+          "scale": "2.75rem / 1.1 line-height / -0.03em tracking",
+          "usage": "Precision geometric headings with tight negative letter-spacing.",
+          "agent_guidance": "Apply -0.03em tracking on headings above 24px and sentence-case formatting throughout.",
+          "status": "proposed"
+        },
+        {
+          "id": "typ-l2",
+          "role": "Keyboard Shortcuts & IDs",
+          "family": "Berkeley Mono",
+          "fallback": "JetBrains Mono, monospace",
+          "weight": "400",
+          "scale": "0.75rem / 1.4 line-height / 0.02em tracking",
+          "usage": "Issue identifiers, command palette kbd badges, and latency readouts.",
+          "agent_guidance": "Wrap keyboard shortcuts in 1px bordered <kbd> pills using this monospace token.",
+          "status": "proposed"
+        }
+      ],
+      "voice": [
+        {
+          "id": "voi-l1",
+          "pillar": "Craft Over Clutter",
+          "description": "Every sentence is pared down to its essential functional truth. Zero filler words.",
+          "example": "Designed for speed. Built for high-velocity product teams.",
+          "agent_guidance": "Cut introductory clauses. Prefer two punchy 4-word sentences over one complex compound sentence.",
+          "status": "proposed"
+        },
+        {
+          "id": "voi-l2",
+          "pillar": "Keyboard-First Precision",
+          "description": "Respect the practitioner's workflow and technical literacy.",
+          "example": "Navigate issues, cycles, and roadmaps in milliseconds.",
+          "agent_guidance": "Reference concrete product primitives (cycles, triage, sub-issues, latency) instead of generic project management terms.",
+          "status": "proposed"
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-l1",
+          "title": "Command Palette Issue Card",
+          "category": "Interface Component",
+          "description": "Dark elevated container with 1px translucent hairline, monospace issue key, and keyboard shortcut hint.",
+          "snippet": "<div class=\"bg-[#141517] text-[#F7F8F8] p-4 rounded-lg border border-white/10 flex items-center justify-between\">\n  <div><span class=\"font-mono text-xs text-white/50\">ENG-402</span> <span class=\"ml-2 font-medium\">Sub-millisecond local sync engine</span></div>\n  <kbd class=\"font-mono text-xs px-2 py-0.5 bg-white/5 rounded border border-white/10\">⌘K</kbd>\n</div>",
+          "agent_guidance": "Always pair action labels with their corresponding keyboard shortcut badge aligned to the right edge.",
+          "status": "proposed"
+        }
+      ],
+      "rules": [
+        {
+          "id": "rul-l1",
+          "category": "Surfaces",
+          "do": "Use 1px translucent borders (rgba(255,255,255,0.08)) to delineate elevation on dark surfaces.",
+          "dont": "Never use heavy opaque white borders or muddy grey drop shadows on dark mode cards.",
+          "agent_guidance": "Use border-white/10 in Tailwind or rgba(255,255,255,0.08) in CSS for all dark containers.",
+          "status": "proposed"
+        },
+        {
+          "id": "rul-l2",
+          "category": "Copywriting",
+          "do": "Write concise sentence-case headers that respect engineering rigor.",
+          "dont": "Never use playful mascots, slang, or exclamation points in product UI.",
+          "agent_guidance": "Enforce calm, engineering-grade tone across empty states, tooltips, and release notes.",
+          "status": "proposed"
+        }
+      ]
+    },
+    {
+      "id": "stripe-com",
+      "url": "https://stripe.com",
+      "company_name": "Stripe",
+      "tagline": "Financial infrastructure for the internet.",
+      "summary": "High-trust editorial clarity with kinetic diagonal depth, crisp slate typography, and authoritative developer-first documentation.",
+      "logos": [
+        {
+          "id": "log-s1",
+          "name": "Stripe Wordmark & Monogram",
+          "variant": "Blurple Core Badge",
+          "svg": "<svg viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"14\" fill=\"#635BFF\"/><path d=\"M23 26C23 22.5 26.5 20 32 20C36 20 39.5 21.2 41 22.2V27.5C39 26.2 35.8 25.2 32.5 25.2C29.8 25.2 28.5 26 28.5 27.2C28.5 31 41.5 29.5 41.5 37.8C41.5 42 37.5 44.5 31.5 44.5C27 44.5 23.5 43.2 22 42V36.5C24.2 38 27.8 39.2 31.2 39.2C34 39.2 35.5 38.3 35.5 37C35.5 33 23 34.8 23 26Z\" fill=\"#FFFFFF\"/></svg>",
+          "background": "#F6F9FC",
+          "clearspace": "16px minimum clearspace; keep #635BFF badge crisp against #F6F9FC or #0A2540.",
+          "usage": "Checkout headers, developer portal masthead, and API documentation badges.",
+          "agent_guidance": "Never alter the #635BFF fill or skew the S monogram geometry.",
+          "status": "proposed"
+        }
+      ],
+      "colors": [
+        {
+          "id": "col-s1",
+          "name": "Blurple Core",
+          "hex": "#635BFF",
+          "role": "Primary Brand Accent",
+          "usage": "Primary buttons, interactive links, and API badge highlights.",
+          "agent_guidance": "Primary interactive color for CTAs and active code tabs. Ensure white (#FFFFFF) text label contrast.",
+          "confidence": 0.99,
+          "status": "proposed"
+        },
+        {
+          "id": "col-s2",
+          "name": "Deep Navy Slate",
+          "hex": "#0A2540",
+          "role": "Primary Ink & Dark Hero",
+          "usage": "Headings, structural dark sections, and high-trust anchor blocks.",
+          "agent_guidance": "Use instead of pure black for all headings, dark hero canvases, and code editor chrome.",
+          "confidence": 0.97,
+          "status": "proposed"
+        },
+        {
+          "id": "col-s3",
+          "name": "Cyan Pulse",
+          "hex": "#00D4B6",
+          "role": "Secondary Highlight",
+          "usage": "Data visualization accents, live status indicators, and charts.",
+          "agent_guidance": "Use as secondary highlight on dark #0A2540 surfaces or chart series; never use for body text on light backgrounds.",
+          "confidence": 0.93,
+          "status": "proposed"
+        },
+        {
+          "id": "col-s4",
+          "name": "Cloud Porcelain",
+          "hex": "#F6F9FC",
+          "role": "Background Canvas",
+          "usage": "Clean light background surface for documentation and dashboard cards.",
+          "agent_guidance": "Default page surface behind white (#FFFFFF) cards to create clean depth without heavy shadows.",
+          "confidence": 0.96,
+          "status": "proposed"
+        }
+      ],
+      "typography": [
+        {
+          "id": "typ-s1",
+          "role": "Headings & Marketing",
+          "family": "Sohne",
+          "fallback": "Inter, system-ui, sans-serif",
+          "weight": "600 / 700",
+          "scale": "3.0rem / 1.12 line-height / -0.025em tracking",
+          "usage": "High-impact headlines with authoritative weight and clean geometry.",
+          "agent_guidance": "Set primary headlines in Deep Navy Slate (#0A2540) with weight 600 and tight -0.025em letter-spacing.",
+          "status": "proposed"
+        },
+        {
+          "id": "typ-s2",
+          "role": "Code & Webhooks",
+          "family": "Source Code Pro",
+          "fallback": "JetBrains Mono, monospace",
+          "weight": "500",
+          "scale": "0.85rem / 1.55 line-height / 0em tracking",
+          "usage": "cURL snippets, JSON payloads, and SDK documentation.",
+          "agent_guidance": "Always syntax-highlight JSON keys in #00D4B6 and strings in #635BFF inside #0A2540 code blocks.",
+          "status": "proposed"
+        }
+      ],
+      "voice": [
+        {
+          "id": "voi-s1",
+          "pillar": "Rigorously Clear",
+          "description": "Explain complex global financial systems in lucid, concrete prose that both CTOs and CFOs trust.",
+          "example": "Accept payments, send payouts, and automate financial processes with a unified API.",
+          "agent_guidance": "Combine financial accuracy (settlement, ledger, compliance) with clean developer ergonomics (idempotency, webhooks).",
+          "status": "proposed"
+        },
+        {
+          "id": "voi-s2",
+          "pillar": "Optimistic Infrastructure",
+          "description": "Focus on expanding the GDP of the internet through dependable engineering.",
+          "example": "Built for global scale from day one, with 99.999% historical uptime.",
+          "agent_guidance": "Cite concrete reliability metrics, currency coverage, and API latency rather than generic superlatives.",
+          "status": "proposed"
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-s1",
+          "title": "Interactive API Payment Intent Snippet",
+          "category": "Developer Docs Pattern",
+          "description": "Two-column split pairing lucid financial copy on Cloud Porcelain with a dark Deep Navy Slate cURL terminal card.",
+          "snippet": "curl https://api.stripe.com/v1/payment_intents \\\n  -u sk_test_51Nq...:\\\n  -d amount=2000 \\\n  -d currency=eur",
+          "agent_guidance": "Always accompany feature claims with a real, runnable API request or typed payload example.",
+          "status": "proposed"
+        }
+      ],
+      "rules": [
+        {
+          "id": "rul-s1",
+          "category": "Visual Hierarchy",
+          "do": "Pair live interactive code or UI inspection alongside clear metric outcomes.",
+          "dont": "Never use stock photography of people shaking hands or generic office laptops.",
+          "agent_guidance": "Use real UI components, payment forms, or code blocks as visual anchors instead of illustrative clip art.",
+          "status": "proposed"
+        },
+        {
+          "id": "rul-s2",
+          "category": "Color Balance",
+          "do": "Keep 80% of layouts anchored in #F6F9FC and #0A2540 so #635BFF retains high signal.",
+          "dont": "Avoid low-contrast pastel text over white surfaces.",
+          "agent_guidance": "Verify WCAG AA contrast on all #635BFF buttons and #0A2540 text elements.",
+          "status": "proposed"
+        }
+      ]
+    }
+  ]
+}
