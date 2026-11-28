@@ -19,6 +19,7 @@ def isolated_state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     monkeypatch.setattr(main_module, "STATE_DIR", tmp_path)
     monkeypatch.setattr(main_module, "STATE_FILE", test_state_file)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    main_module.reset_rate_limits_and_cache()
     return test_state_file
 
 
@@ -905,3 +906,269 @@ def test_field_validation_limits_return_422(client: TestClient) -> None:
     valid_svg = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="16" fill="#FF4F1F"/></svg>'
     ok_svg = client.patch("/api/brand/logos/log-1", json={"svg": valid_svg})
     assert ok_svg.status_code == 200
+
+
+def test_qontext_14_input_max_length_caps(client: TestClient) -> None:
+    """
+    Verify QONTEXT-14 max_length limits:
+    - url max_length = 2048
+    - notes max_length = 2000
+    - context max_length = 1000
+    """
+    base_prefix = "https://example.com/"
+    url_2048 = base_prefix + ("a" * (2048 - len(base_prefix)))
+    url_2049 = base_prefix + ("a" * (2049 - len(base_prefix)))
+    assert len(url_2048) == 2048
+    assert len(url_2049) == 2049
+
+    # URL over 2048 rejected with 422; URL at 2048 accepted
+    assert client.post("/api/onboard/url", json={"url": url_2049, "fetch_live": False}).status_code == 422
+    assert client.put("/api/brand/meta", json={"url": url_2049}).status_code == 422
+    assert client.post("/api/onboard/url", json={"url": url_2048, "fetch_live": False}).status_code == 200
+
+    # Notes over 2000 rejected with 422; notes at 2000 accepted
+    assert (
+        client.post(
+            "/api/onboard/url",
+            json={"url": "https://example.com", "notes": "n" * 2001, "fetch_live": False},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/onboard/url",
+            json={"url": "https://example.com", "notes": "n" * 2000, "fetch_live": False},
+        ).status_code
+        == 200
+    )
+
+    # Context over 1000 rejected with 422; context at 1000 accepted
+    assert (
+        client.post(
+            "/api/brand/guidance/enhance",
+            json={"section": "colors", "item_id": "col-1", "context": "c" * 1001},
+        ).status_code
+        == 422
+    )
+    ok_ctx = client.post(
+        "/api/brand/guidance/enhance",
+        json={"section": "colors", "item_id": "col-1", "context": "c" * 1000},
+    )
+    assert ok_ctx.status_code == 200
+
+
+def test_qontext_14_per_ip_rate_limit_11th_call_returns_429_without_calling_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-14 per-IP limit (~10/min):
+    10 calls in a minute succeed; the 11th call in a minute returns HTTP 429 without calling Gemini.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    gemini_calls = 0
+
+    class DummyGuidanceResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": json.dumps({"agent_guidance": "Enforce strict AA contrast."})}
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def counting_post(self: Any, url: str, **kwargs: Any) -> Any:
+        nonlocal gemini_calls
+        if "generativelanguage.googleapis.com" in str(url):
+            gemini_calls += 1
+            return DummyGuidanceResponse()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", counting_post)
+
+    # First 10 calls within the minute succeed
+    for i in range(10):
+        resp = client.post(
+            "/api/brand/guidance/enhance",
+            json={"section": "colors", "item_id": "col-1", "context": f"Rule {i}"},
+        )
+        assert resp.status_code == 200, f"Call {i + 1} failed unexpectedly: {resp.text}"
+
+    assert gemini_calls == 10
+
+    # 11th call within the minute must return 429 and NOT call Gemini
+    resp_11 = client.post(
+        "/api/brand/guidance/enhance",
+        json={"section": "colors", "item_id": "col-1", "context": "Rule 11"},
+    )
+    assert resp_11.status_code == 429
+    assert gemini_calls == 10
+
+    # 11th call to /api/onboard/url from the same IP also returns 429 without calling Gemini
+    onboard_11 = client.post(
+        "/api/onboard/url",
+        json={"url": "https://rate-limited-11.io", "fetch_live": False},
+    )
+    assert onboard_11.status_code == 429
+    assert gemini_calls == 10
+
+    # A different IP still has its own 10/min budget
+    other_ip_resp = client.post(
+        "/api/brand/guidance/enhance",
+        json={"section": "colors", "item_id": "col-1"},
+        headers={"X-Forwarded-For": "203.0.113.42"},
+    )
+    assert other_ip_resp.status_code == 200
+    assert gemini_calls == 11
+
+
+def test_qontext_14_daily_cap_falls_back_to_heuristics_without_calling_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-14 daily cap:
+    Once the daily Gemini cap is reached, both /api/onboard/url and /api/brand/guidance/enhance
+    fall back to deterministic heuristics without calling Gemini.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    monkeypatch.setattr(main_module, "DAILY_GEMINI_CAP", 2)
+    gemini_calls = 0
+
+    class DummyGeminiResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "company_name": "GeminiCo",
+                                            "agent_guidance": "Gemini synthesized guidance.",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def counting_post(self: Any, url: str, **kwargs: Any) -> Any:
+        nonlocal gemini_calls
+        if "generativelanguage.googleapis.com" in str(url):
+            gemini_calls += 1
+            return DummyGeminiResponse()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", counting_post)
+
+    # Call 1 & 2 use Gemini (up to DAILY_GEMINI_CAP = 2)
+    r1 = client.post("/api/brand/guidance/enhance", json={"section": "colors", "item_id": "col-1"})
+    assert r1.status_code == 200
+    assert r1.json()["source"] == "gemini"
+    assert gemini_calls == 1
+
+    r2 = client.post("/api/onboard/url", json={"url": "https://first-daily.io", "fetch_live": False})
+    assert r2.status_code == 200
+    assert r2.json()["source"] == "gemini"
+    assert gemini_calls == 2
+
+    # Call 3 & 4 exceed daily cap -> fall back to heuristic without calling Gemini
+    r3 = client.post(
+        "/api/brand/guidance/enhance",
+        json={"section": "colors", "item_id": "col-1", "context": "Fallback check"},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["source"] == "heuristic"
+    assert "Fallback check" in r3.json()["agent_guidance"]
+    assert gemini_calls == 2
+
+    r4 = client.post("/api/onboard/url", json={"url": "https://second-daily.io", "fetch_live": False})
+    assert r4.status_code == 200
+    assert r4.json()["source"] == "heuristic"
+    assert gemini_calls == 2
+
+
+def test_qontext_14_onboard_caches_by_normalized_url(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-14 onboarding cache by normalized URL:
+    Repeated onboarding requests for equivalent URLs (e.g. 'veloce.ai', 'https://VELOCE.AI/')
+    reuse the cached synthesis without making duplicate Gemini calls.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    gemini_calls = 0
+
+    class DummyOnboardResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "company_name": "Cached Veloce",
+                                            "tagline": "Cached precision brand",
+                                            "summary": "Synthesized once and cached.",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def counting_post(self: Any, url: str, **kwargs: Any) -> Any:
+        nonlocal gemini_calls
+        if "generativelanguage.googleapis.com" in str(url):
+            gemini_calls += 1
+            return DummyOnboardResponse()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", counting_post)
+
+    # First request populates cache and calls Gemini once
+    first = client.post("/api/onboard/url", json={"url": "veloce.ai", "fetch_live": False})
+    assert first.status_code == 200
+    assert first.json()["source"] == "gemini"
+    assert first.json()["cached"] is False
+    assert gemini_calls == 1
+
+    # Second request with differently formatted equivalent URL hits cache and does NOT call Gemini
+    second = client.post("/api/onboard/url", json={"url": "https://VELOCE.AI/", "fetch_live": False})
+    assert second.status_code == 200
+    assert second.json()["source"] == "gemini"
+    assert second.json()["cached"] is True
+    assert second.json()["proposal"]["company_name"] == "Cached Veloce"
+    assert gemini_calls == 1

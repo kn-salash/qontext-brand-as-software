@@ -11,13 +11,14 @@ import re
 import socket
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -34,8 +35,86 @@ STATE_FILE = STATE_DIR / "brand_state.json"
 
 STATE_LOCK = threading.RLock()
 
+MAX_URL_LENGTH = 2048
+MAX_NOTES_LENGTH = 2000
+MAX_CONTEXT_LENGTH = 1000
 MAX_TEXT_LENGTH = 2000
 MAX_SVG_BYTES = 50 * 1024
+
+PER_IP_LIMIT_PER_MINUTE = 10
+PER_IP_WINDOW_SECONDS = 60.0
+DAILY_GEMINI_CAP = 200
+DAILY_WINDOW_SECONDS = 86400.0
+MAX_ONBOARD_CACHE_ENTRIES = 256
+
+RATE_LIMIT_LOCK = threading.RLock()
+_IP_REQUEST_LOG: dict[str, list[float]] = {}
+_DAILY_GEMINI_LOG: list[float] = []
+_ONBOARD_URL_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def reset_rate_limits_and_cache() -> None:
+    """Clear in-memory rate limits, daily Gemini usage log, and onboarding URL cache."""
+    with RATE_LIMIT_LOCK:
+        _IP_REQUEST_LOG.clear()
+        _DAILY_GEMINI_LOG.clear()
+        _ONBOARD_URL_CACHE.clear()
+
+
+def _get_client_ip(request: Request | None) -> str:
+    if request is None:
+        return "local"
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first_ip = forwarded.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _enforce_per_ip_rate_limit(client_ip: str) -> None:
+    """Enforce per-IP rate limit (~10 requests/minute); raise HTTP 429 on the 11th call."""
+    now = time.monotonic()
+    cutoff = now - PER_IP_WINDOW_SECONDS
+    with RATE_LIMIT_LOCK:
+        timestamps = _IP_REQUEST_LOG.get(client_ip, [])
+        timestamps = [ts for ts in timestamps if ts > cutoff]
+        if len(timestamps) >= PER_IP_LIMIT_PER_MINUTE:
+            _IP_REQUEST_LOG[client_ip] = timestamps
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit exceeded ({PER_IP_LIMIT_PER_MINUTE} requests per minute). Please retry shortly.",
+            )
+        timestamps.append(now)
+        _IP_REQUEST_LOG[client_ip] = timestamps
+
+
+def _try_consume_daily_gemini_quota() -> bool:
+    """Return True and record a Gemini call if under DAILY_GEMINI_CAP; False when daily cap is reached."""
+    now = time.monotonic()
+    cutoff = now - DAILY_WINDOW_SECONDS
+    with RATE_LIMIT_LOCK:
+        valid = [ts for ts in _DAILY_GEMINI_LOG if ts > cutoff]
+        _DAILY_GEMINI_LOG[:] = valid
+        if len(_DAILY_GEMINI_LOG) >= DAILY_GEMINI_CAP:
+            return False
+        _DAILY_GEMINI_LOG.append(now)
+        return True
+
+
+def _canonical_cache_url(normalized_url: str) -> str:
+    parsed = urlparse(normalized_url)
+    scheme = (parsed.scheme or "https").lower()
+    host = (parsed.hostname or "").lower()
+    port = f":{parsed.port}" if parsed.port and not (
+        (scheme == "http" and parsed.port == 80) or (scheme == "https" and parsed.port == 443)
+    ) else ""
+    path = parsed.path.rstrip("/") or ""
+    query = f"?{parsed.query}" if parsed.query else ""
+    return f"{scheme}://{host}{port}{path}{query}"
+
 
 app = FastAPI(
     title="Qontext — Brand as Software",
@@ -52,8 +131,8 @@ VALID_STATUSES = {"proposed", "accepted", "rejected"}
 
 
 class OnboardRequest(BaseModel):
-    url: str = Field(..., min_length=1, max_length=MAX_TEXT_LENGTH, description="Company website URL to inspect")
-    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional design notes or context")
+    url: str = Field(..., min_length=1, max_length=MAX_URL_LENGTH, description="Company website URL to inspect")
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_LENGTH, description="Optional design notes or context")
     fetch_live: bool = Field(default=True, description="Whether to attempt fetching the live website HTML")
     answers: dict[str, str] | None = Field(default=None, description="Optional answers to follow-up onboarding questions")
 
@@ -62,27 +141,27 @@ class OnboardRequest(BaseModel):
     def _validate_answers(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         if v is not None:
             for k, val in v.items():
-                if len(str(k)) > MAX_TEXT_LENGTH or len(str(val)) > MAX_TEXT_LENGTH:
-                    raise ValueError(f"Answer fields cannot exceed {MAX_TEXT_LENGTH} characters")
+                if len(str(k)) > MAX_NOTES_LENGTH or len(str(val)) > MAX_NOTES_LENGTH:
+                    raise ValueError(f"Answer fields cannot exceed {MAX_NOTES_LENGTH} characters")
         return v
 
 
 class FollowUpAnswerRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict, description="Follow-up answers keyed by question ID or text")
-    url: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional URL to re-stage proposals with follow-up answers")
+    url: str | None = Field(default=None, max_length=MAX_URL_LENGTH, description="Optional URL to re-stage proposals with follow-up answers")
 
     @field_validator("answers")
     @classmethod
     def _validate_answers(cls, v: dict[str, str]) -> dict[str, str]:
         for k, val in v.items():
-            if len(str(k)) > MAX_TEXT_LENGTH or len(str(val)) > MAX_TEXT_LENGTH:
-                raise ValueError(f"Answer fields cannot exceed {MAX_TEXT_LENGTH} characters")
+            if len(str(k)) > MAX_NOTES_LENGTH or len(str(val)) > MAX_NOTES_LENGTH:
+                raise ValueError(f"Answer fields cannot exceed {MAX_NOTES_LENGTH} characters")
         return v
 
 
 class BrandMetaUpdate(BaseModel):
     company_name: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
-    url: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    url: str | None = Field(default=None, max_length=MAX_URL_LENGTH)
     tagline: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     summary: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
 
@@ -163,7 +242,7 @@ class BulkAcceptRequest(BaseModel):
 class GuidanceEnhanceRequest(BaseModel):
     section: str = Field(..., max_length=MAX_TEXT_LENGTH, description="Brand section name (logos, colors, typography, voice, examples, rules)")
     item_id: str = Field(..., max_length=MAX_TEXT_LENGTH, description="ID of the item in that section")
-    context: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional extra instruction for sharpening agent guidance")
+    context: str | None = Field(default=None, max_length=MAX_CONTEXT_LENGTH, description="Optional extra instruction for sharpening agent guidance")
 
 
 def _load_seed_presets() -> list[dict[str, Any]]:
@@ -1063,6 +1142,8 @@ def call_gemini_for_onboarding(
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
+    if not _try_consume_daily_gemini_quota():
+        return None
 
     model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -1146,7 +1227,7 @@ def call_gemini_for_guidance(
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     company = brand.get("company_name", "Brand")
 
-    if api_key:
+    if api_key and _try_consume_daily_gemini_quota():
         model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         prompt = (
@@ -1509,11 +1590,13 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
 
 
 @app.post("/api/onboard/url")
-def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
+def onboard_from_url(req: OnboardRequest, request: Request) -> dict[str, Any]:
     try:
         normalized_url = normalize_url(req.url, resolve_dns=req.fetch_live)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
 
     combined_notes = req.notes or ""
     if req.answers:
@@ -1521,47 +1604,79 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
         if formatted_answers:
             combined_notes = f"{combined_notes} | Follow-up answers: {formatted_answers}".strip(" |")
 
+    cache_key = _canonical_cache_url(normalized_url)
+    notes_stripped = combined_notes.strip()
+    cached_entry: dict[str, Any] | None = None
+    if not notes_stripped:
+        with RATE_LIMIT_LOCK:
+            cached = _ONBOARD_URL_CACHE.get(cache_key)
+            if cached is not None:
+                cached_entry = copy.deepcopy(cached)
+
     steps: list[str] = [f"Normalized target URL to {normalized_url}"]
-    try:
-        signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if signals.get("fetched"):
-        steps.append(
-            f"Inspected live HTML DOM (found {len(signals.get('detected_hex_colors', []))} hex tokens, "
-            f"{len(signals.get('detected_fonts', []))} font declarations)"
-        )
+    if cached_entry is not None:
+        signals = cached_entry["signals"]
+        signal_strength = cached_entry["signal_strength"]
+        source = cached_entry["source"]
+        follow_up_questions = cached_entry["follow_up_questions"]
+        steps.append(f"Loaded cached onboarding synthesis for {cache_key} (source: {source})")
+        proposal = copy.deepcopy(cached_entry["proposal"])
+        proposal["url"] = normalized_url
+        proposal["agent_steps"] = steps
     else:
-        steps.append("Analyzed domain fingerprint and design heuristics")
+        try:
+            signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if signals.get("fetched"):
+            steps.append(
+                f"Inspected live HTML DOM (found {len(signals.get('detected_hex_colors', []))} hex tokens, "
+                f"{len(signals.get('detected_fonts', []))} font declarations)"
+            )
+        else:
+            steps.append("Analyzed domain fingerprint and design heuristics")
 
-    signal_strength, heuristic_questions = evaluate_signal_strength(signals)
+        signal_strength, heuristic_questions = evaluate_signal_strength(signals)
 
-    gemini_payload = call_gemini_for_onboarding(normalized_url, signals, notes=combined_notes or None)
-    if gemini_payload:
-        model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
-        steps.append(
-            f"Synthesized candidate items via Gemini ({model_name})"
-        )
-        source = "gemini"
-        raw_proposal = gemini_payload
-    else:
-        steps.append(
-            "Synthesized candidate items via Qontext Brand Heuristic Engine"
-        )
-        source = "heuristic"
-        raw_proposal = build_heuristic_proposal(normalized_url, signals, notes=combined_notes or None)
+        gemini_payload = call_gemini_for_onboarding(normalized_url, signals, notes=notes_stripped or None)
+        if gemini_payload:
+            model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+            steps.append(
+                f"Synthesized candidate items via Gemini ({model_name})"
+            )
+            source = "gemini"
+            raw_proposal = gemini_payload
+        else:
+            steps.append(
+                "Synthesized candidate items via Qontext Brand Heuristic Engine"
+            )
+            source = "heuristic"
+            raw_proposal = build_heuristic_proposal(normalized_url, signals, notes=notes_stripped or None)
 
-    proposal = _normalize_proposal_payload(raw_proposal, normalized_url, source, steps)
+        proposal = _normalize_proposal_payload(raw_proposal, normalized_url, source, steps)
 
-    # Determine follow-up questions: when signals are weak, ensure 2-3 follow-up questions are surfaced
-    follow_up_questions = proposal.get("follow_up_questions") or []
-    if signal_strength == "weak" and len(follow_up_questions) < 2:
-        follow_up_questions = heuristic_questions
+        # Determine follow-up questions: when signals are weak, ensure 2-3 follow-up questions are surfaced
+        follow_up_questions = proposal.get("follow_up_questions") or []
+        if signal_strength == "weak" and len(follow_up_questions) < 2:
+            follow_up_questions = heuristic_questions
 
-    if signal_strength == "weak":
-        steps.append(
-            f"Site signals are weak — generated {len(follow_up_questions)} follow-up questions to refine proposal"
-        )
+        if signal_strength == "weak":
+            steps.append(
+                f"Site signals are weak — generated {len(follow_up_questions)} follow-up questions to refine proposal"
+            )
+
+        if not notes_stripped:
+            with RATE_LIMIT_LOCK:
+                if len(_ONBOARD_URL_CACHE) >= MAX_ONBOARD_CACHE_ENTRIES and cache_key not in _ONBOARD_URL_CACHE:
+                    oldest_key = next(iter(_ONBOARD_URL_CACHE))
+                    _ONBOARD_URL_CACHE.pop(oldest_key, None)
+                _ONBOARD_URL_CACHE[cache_key] = {
+                    "proposal": copy.deepcopy(proposal),
+                    "source": source,
+                    "signals": copy.deepcopy(signals),
+                    "signal_strength": signal_strength,
+                    "follow_up_questions": copy.deepcopy(follow_up_questions),
+                }
 
     with STATE_LOCK:
         current_state = load_brand_state()
@@ -1580,6 +1695,7 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
             "brand": merged_state,
             "proposal": proposal,
             "source": source,
+            "cached": cached_entry is not None,
             "signals": signals,
             "signal_strength": signal_strength,
             "follow_up_questions": follow_up_questions,
@@ -1589,7 +1705,7 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
 
 
 @app.post("/api/onboard/followup")
-def submit_onboarding_followup(req: FollowUpAnswerRequest) -> dict[str, Any]:
+def submit_onboarding_followup(req: FollowUpAnswerRequest, request: Request) -> dict[str, Any]:
     with STATE_LOCK:
         state = load_brand_state()
         staged_meta = state.get("staged_proposal_meta") or {}
@@ -1605,7 +1721,7 @@ def submit_onboarding_followup(req: FollowUpAnswerRequest) -> dict[str, Any]:
         fetch_live=False,
         answers=non_empty,
     )
-    result = onboard_from_url(onboard_req)
+    result = onboard_from_url(onboard_req, request)
     # Clear follow-up questions once answered and refined
     with STATE_LOCK:
         updated_state = load_brand_state()
@@ -1622,11 +1738,12 @@ def submit_onboarding_followup(req: FollowUpAnswerRequest) -> dict[str, Any]:
 
 
 @app.post("/api/brand/guidance/enhance")
-def enhance_item_guidance(req: GuidanceEnhanceRequest) -> dict[str, Any]:
+def enhance_item_guidance(req: GuidanceEnhanceRequest, request: Request) -> dict[str, Any]:
     with STATE_LOCK:
         state_snapshot = load_brand_state()
         _, item_snapshot = _find_section_and_item(state_snapshot, req.section, req.item_id)
         item_copy = copy.deepcopy(item_snapshot)
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
     guidance, source = call_gemini_for_guidance(state_snapshot, req.section, item_copy, context=req.context)
     with STATE_LOCK:
         state = load_brand_state()
