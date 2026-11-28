@@ -1313,3 +1313,206 @@ def test_qontext_2_url_onboarding_proposes_colours_type_voice_rules_and_user_acc
     assert edit_rule.status_code == 200
     assert edit_rule.json()["item"]["do"] == "Keep 90% of surfaces in warm neutral canvas."
     assert edit_rule.json()["item"]["status"] == "accepted"
+
+
+def test_qontext_3_brand_json_and_skill_md_exports_for_agents(client: TestClient) -> None:
+    """
+    Verify QONTEXT-3:
+    GET /brand.json and GET /skill.md export structured machine-readable tokens and agent skill instructions.
+    """
+    # 1. GET /brand.json (and /api/brand.json alias)
+    resp_json = client.get("/brand.json")
+    assert resp_json.status_code == 200
+    assert "application/json" in resp_json.headers.get("content-type", "")
+    bdata = resp_json.json()
+    assert bdata["company_name"] == "Qontext"
+    assert bdata["schema_version"] == "1.0"
+    assert bdata["endpoints"]["brand_json"] == "/brand.json"
+    assert bdata["endpoints"]["skill_md"] == "/skill.md"
+    assert bdata["endpoints"]["check"] == "/check"
+    assert "--brand-obsidian-ink" in bdata["tokens"]["colors"]
+    assert bdata["tokens"]["colors"]["--brand-obsidian-ink"]["hex"] == "#0B0C0E"
+    assert "--font-display-headlines" in bdata["tokens"]["typography"]
+    for sec in ("logos", "colors", "typography", "voice", "examples", "rules"):
+        assert len(bdata[sec]) >= 1
+        assert all(item.get("agent_guidance") for item in bdata[sec])
+
+    alias_json = client.get("/api/brand.json")
+    assert alias_json.status_code == 200
+    assert alias_json.json()["company_name"] == "Qontext"
+
+    # 2. GET /skill.md (and /api/skill.md alias)
+    resp_skill = client.get("/skill.md")
+    assert resp_skill.status_code == 200
+    assert "text/markdown" in resp_skill.headers.get("content-type", "")
+    skill_text = resp_skill.text
+    assert "name: qontext-brand-system" in skill_text
+    assert "GET /brand.json" in skill_text
+    assert "POST /check" in skill_text
+    assert "Measured Rules" in skill_text
+    assert "Judgement Calls" in skill_text
+    assert "## 1. Logo System & Mark Guidance" in skill_text
+    assert "## 2. Colour System (Measured Hex Tokens)" in skill_text
+    assert "#0B0C0E" in skill_text
+    assert "Instrument Serif" in skill_text
+
+    alias_skill = client.get("/api/skill.md")
+    assert alias_skill.status_code == 200
+    assert alias_skill.text == skill_text
+
+
+def test_qontext_3_post_check_copy_and_html_measured_vs_judgement_violations_with_fixes(
+    client: TestClient,
+) -> None:
+    """
+    Verify QONTEXT-3:
+    POST /check takes a piece of copy or HTML and returns violations
+    (measured rules vs. judgement calls) with concrete fixes and corrected output.
+    """
+    # 1. Check drifted copy containing both measured rules (ALL CAPS, banned buzzwords, '!')
+    #    and judgement calls (rhetorical question, hedging 'sort of'/'maybe', vague adjectives)
+    drifted_copy = (
+        "ARE YOU TIRED OF BRAND DRIFT? "
+        "Maybe Qontext can sort of supercharge your revolutionary workflow with next-gen magic and intuitive AI!"
+    )
+    resp_copy = client.post("/check", json={"content": drifted_copy})
+    assert resp_copy.status_code == 200
+    copy_data = resp_copy.json()
+    assert copy_data["format"] == "copy"
+    assert copy_data["passed"] is False
+    assert copy_data["score"] < 100
+    assert copy_data["counts"]["measured"] >= 3
+    assert copy_data["counts"]["judgement"] >= 2
+    assert len(copy_data["measured_violations"]) == copy_data["counts"]["measured"]
+    assert len(copy_data["judgement_violations"]) == copy_data["counts"]["judgement"]
+
+    # Every violation must distinguish type ('measured' vs 'judgement') and provide a concrete fix
+    for mv in copy_data["measured_violations"]:
+        assert mv["type"] == "measured"
+        assert mv["fix"]
+        assert mv["message"]
+    for jv in copy_data["judgement_violations"]:
+        assert jv["type"] == "judgement"
+        assert jv["fix"]
+        assert jv["message"]
+
+    # Fixed content strips exclamation marks and replaces banned buzzwords
+    assert "!" not in copy_data["fixed_content"]
+    assert "supercharge" not in copy_data["fixed_content"].lower()
+
+    # 2. Check off-brand HTML (off-palette hex, unapproved font family, CSS gradient, ALL CAPS H1, hedging)
+    drifted_html = (
+        '<section style="background: linear-gradient(90deg, #FF00FF, #00FFFF); color: #123456; font-family: Comic Sans MS, cursive;">'
+        "<h1>UNLEASH REVOLUTIONARY BRAND MAGIC!</h1>"
+        "<p>We sort of think our intuitive platform will maybe help your team build better.</p>"
+        "</section>"
+    )
+    resp_html = client.post("/check", json={"html": drifted_html})
+    assert resp_html.status_code == 200
+    html_data = resp_html.json()
+    assert html_data["format"] == "html"
+    assert html_data["passed"] is False
+
+    measured_cats = {v["category"] for v in html_data["measured_violations"]}
+    assert "Colour Tokens" in measured_cats
+    assert "Typography Tokens" in measured_cats
+    assert "Colour & Surfaces" in measured_cats
+    assert "Typographic Casing" in measured_cats
+    assert len(html_data["judgement_violations"]) >= 1
+
+    # Verify fixes are applied in fixed_content (off-palette hexes & Comic Sans replaced with brand tokens)
+    fixed_html = html_data["fixed_content"]
+    assert "Comic Sans MS" not in fixed_html
+    assert "Instrument Serif" in fixed_html
+    assert "#123456" not in fixed_html
+    assert "!" not in fixed_html
+
+    # 3. Check clean on-brand HTML passes with 0 violations and score 100
+    clean_html = (
+        '<section style="background: #F7F5F0; color: #0B0C0E; font-family: \'Instrument Serif\', serif;">'
+        "<h1>Taste codified for every agent you run.</h1>"
+        "<p>Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass.</p>"
+        "</section>"
+    )
+    resp_clean = client.post("/api/check", json={"content": clean_html})
+    assert resp_clean.status_code == 200
+    clean_data = resp_clean.json()
+    assert clean_data["passed"] is True
+    assert clean_data["score"] == 100
+    assert clean_data["measured_violations"] == []
+    assert clean_data["judgement_violations"] == []
+    assert clean_data["violations"] == []
+
+    # 4. Empty content returns 422
+    empty_resp = client.post("/check", json={"content": "   "})
+    assert empty_resp.status_code == 422
+
+
+def test_qontext_3_post_check_with_mocked_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-3 POST /check uses Gemini when GEMINI_API_KEY is configured to evaluate
+    judgement calls while combining deterministic measured rule checks.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+    mock_gemini_check = {
+        "judgement_violations": [
+            {
+                "category": "Tone of Voice (Architectural Clarity)",
+                "rule": "Speak with the precision of a principal designer and systems engineer",
+                "severity": "warning",
+                "excerpt": "We hope you enjoy our cool new tool",
+                "message": "Casual phrasing lacks architectural clarity and concrete design mechanisms.",
+                "fix": "Rewrite as: 'Qontext enforces typographic hierarchy and colour tokens across every agent workflow.'",
+                "replacement": "Qontext enforces typographic hierarchy and colour tokens across every agent workflow.",
+                "confidence": 0.94,
+                "needs_human_review": True,
+            }
+        ],
+        "fixed_content": "<div style=\"color: #0B0C0E;\">Qontext enforces typographic hierarchy and colour tokens across every agent workflow.</div>",
+        "summary": "1 measured token violation and 1 tone-of-voice judgement call fixed via Gemini.",
+    }
+
+    class DummyCheckResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(mock_gemini_check)}]}}
+                ]
+            }
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "generativelanguage.googleapis.com" in str(url):
+            assert kwargs["headers"]["x-goog-api-key"] == "test-fake-gemini-key"
+            return DummyCheckResponse()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_post)
+
+    resp = client.post(
+        "/check",
+        json={
+            "copy": '<div style="color: #FF00AA;">We hope you enjoy our cool new tool!</div>',
+            "context": "Landing page subheadline",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["source"] == "gemini"
+    assert data["needs_human_review"] is True
+    assert len(data["measured_violations"]) >= 2  # #FF00AA off-palette + '!' exclamation mark
+    assert len(data["judgement_violations"]) == 1
+    assert data["judgement_violations"][0]["type"] == "judgement"
+    assert "Architectural Clarity" in data["judgement_violations"][0]["category"]
+    assert "Qontext enforces typographic hierarchy" in data["judgement_violations"][0]["fix"]
+    assert "#0B0C0E" in data["fixed_content"]

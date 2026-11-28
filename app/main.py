@@ -19,7 +19,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -39,6 +39,7 @@ MAX_URL_LENGTH = 2048
 MAX_NOTES_LENGTH = 2000
 MAX_CONTEXT_LENGTH = 1000
 MAX_TEXT_LENGTH = 2000
+MAX_CHECK_CONTENT_LENGTH = 50000
 MAX_SVG_BYTES = 50 * 1024
 
 PER_IP_LIMIT_PER_MINUTE = 10
@@ -243,6 +244,32 @@ class GuidanceEnhanceRequest(BaseModel):
     section: str = Field(..., max_length=MAX_TEXT_LENGTH, description="Brand section name (logos, colors, typography, voice, examples, rules)")
     item_id: str = Field(..., max_length=MAX_TEXT_LENGTH, description="ID of the item in that section")
     context: str | None = Field(default=None, max_length=MAX_CONTEXT_LENGTH, description="Optional extra instruction for sharpening agent guidance")
+
+
+class BrandCheckRequest(BaseModel):
+    content: str | None = Field(default=None, max_length=MAX_CHECK_CONTENT_LENGTH, description="Piece of copy or HTML to check against brand system")
+    copy_text: str | None = Field(default=None, alias="copy", max_length=MAX_CHECK_CONTENT_LENGTH, description="Optional alias for copy content")
+    html: str | None = Field(default=None, max_length=MAX_CHECK_CONTENT_LENGTH, description="Optional alias for HTML content")
+    text: str | None = Field(default=None, max_length=MAX_CHECK_CONTENT_LENGTH, description="Optional alias for text content")
+    input: str | None = Field(default=None, max_length=MAX_CHECK_CONTENT_LENGTH, description="Optional alias for input content")
+    format: str | None = Field(default="auto", max_length=64, description="Input format hint: 'auto', 'copy', or 'html'")
+    context: str | None = Field(default=None, max_length=MAX_CONTEXT_LENGTH, description="Optional artifact context (e.g. 'landing page hero', 'release note')")
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _resolve_content(self) -> "BrandCheckRequest":
+        candidates = [self.content, self.html, self.copy_text, self.text, self.input]
+        chosen = next((c for c in candidates if c is not None and c.strip()), None)
+        if chosen is None:
+            raise ValueError("Please provide non-empty copy or HTML in 'content' (or 'copy' / 'html' / 'text')")
+        self.content = chosen
+        if self.html and not self.format or self.format == "auto":
+            if self.html and self.html.strip():
+                self.format = "html"
+            elif self.copy_text and self.copy_text.strip() and not re.search(r"<[a-zA-Z][^>]*>", chosen):
+                self.format = "copy"
+        return self
 
 
 def _load_seed_presets() -> list[dict[str, Any]]:
@@ -1850,73 +1877,116 @@ def accept_all_proposals(req: BulkAcceptRequest | None = None) -> dict[str, Any]
         return {"brand": state}
 
 
-@app.get("/api/brand/export")
-def export_brand_context() -> dict[str, Any]:
-    state = load_brand_state()
-    accepted_logos = [l for l in state.get("logos", []) if l.get("status") == "accepted"] or state.get("logos", [])
-    accepted_colors = [c for c in state.get("colors", []) if c.get("status") == "accepted"] or state.get("colors", [])
-    accepted_typo = [t for t in state.get("typography", []) if t.get("status") == "accepted"] or state.get("typography", [])
-    accepted_voice = [v for v in state.get("voice", []) if v.get("status") == "accepted"] or state.get("voice", [])
-    accepted_examples = [e for e in state.get("examples", []) if e.get("status") == "accepted"] or state.get("examples", [])
-    accepted_rules = [r for r in state.get("rules", []) if r.get("status") == "accepted"] or state.get("rules", [])
+BANNED_HYPE_WORDS = (
+    "revolutionary",
+    "unleash",
+    "supercharge",
+    "magic",
+    "magical",
+    "seamless",
+    "game-changing",
+    "game-changer",
+    "synergy",
+    "paradigm shift",
+    "next-gen",
+    "world-class",
+    "bleeding-edge",
+    "disruptive",
+    "thrilled to announce",
+)
 
+HEDGING_PHRASES = (
+    "sort of",
+    "kind of",
+    "maybe",
+    "hopefully",
+    "we think",
+    "probably",
+    "just a",
+    "a bit of",
+)
+
+
+def _active_brand_items(state: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Return active (accepted, falling back to non-rejected) items for each brand section."""
+    result: dict[str, list[dict[str, Any]]] = {}
+    for sec in VALID_SECTIONS:
+        all_items = state.get(sec, [])
+        accepted = [i for i in all_items if i.get("status") == "accepted"]
+        if accepted:
+            result[sec] = accepted
+        else:
+            result[sec] = [i for i in all_items if i.get("status") != "rejected"]
+    return result
+
+
+def _build_css_variables(active: dict[str, list[dict[str, Any]]]) -> str:
     css_lines = [":root {"]
-    for idx, c in enumerate(accepted_colors, start=1):
-        slug = re.sub(r"[^a-z0-9]+", "-", c["name"].lower()).strip("-") or f"color-{idx}"
-        css_lines.append(f"  --brand-{slug}: {c['hex']}; /* {c['role']} */")
-    for t in accepted_typo:
-        slug = re.sub(r"[^a-z0-9]+", "-", t["role"].lower()).strip("-") or "font"
-        css_lines.append(f"  --font-{slug}: '{t['family']}', {t['fallback']};")
+    for idx, c in enumerate(active.get("colors", []), start=1):
+        slug = re.sub(r"[^a-z0-9]+", "-", str(c.get("name", "")).lower()).strip("-") or f"color-{idx}"
+        css_lines.append(f"  --brand-{slug}: {c.get('hex', '#0B0C0E')}; /* {c.get('role', 'Token')} */")
+    for t in active.get("typography", []):
+        slug = re.sub(r"[^a-z0-9]+", "-", str(t.get("role", "")).lower()).strip("-") or "font"
+        css_lines.append(f"  --font-{slug}: '{t.get('family', 'Inter')}', {t.get('fallback', 'sans-serif')};")
     css_lines.append("}")
+    return "\n".join(css_lines)
 
-    md_lines = [
-        f"# {state.get('company_name', 'Brand')} — Agent Brand Context (Qontext)",
-        f"Source URL: {state.get('url', '')}",
-        f"Positioning: {state.get('tagline', '')}",
-        f"Design Summary: {state.get('summary', '')}",
-        "",
-        "## 1. Logo System & Mark Guidance",
-    ]
-    for l in accepted_logos:
-        md_lines.append(
-            f"- **{l['name']}** ({l.get('variant', 'Primary')}) — Surface `{l.get('background', '#F7F5F0')}` | "
-            f"Clearspace: {l.get('clearspace', '')} | Usage: {l.get('usage', '')}\n"
-            f"  - *Agent Guidance*: {l.get('agent_guidance', '')}"
-        )
-    md_lines.append("\n## 2. Colour System")
-    for c in accepted_colors:
-        md_lines.append(
-            f"- **{c['name']}** (`{c['hex']}`) — *{c['role']}*: {c['usage']}\n"
-            f"  - *Agent Guidance*: {c.get('agent_guidance', '')}"
-        )
-    md_lines.append("\n## 3. Typography Hierarchy")
-    for t in accepted_typo:
-        md_lines.append(
-            f"- **{t['role']}**: `{t['family']}` ({t['fallback']}) | Weight `{t['weight']}` | Scale `{t['scale']}` — {t['usage']}\n"
-            f"  - *Agent Guidance*: {t.get('agent_guidance', '')}"
-        )
-    md_lines.append("\n## 4. Tone of Voice Pillars")
-    for v in accepted_voice:
-        md_lines.append(
-            f"- **{v['pillar']}**: {v['description']} *(e.g. \"{v['example']}\")*\n"
-            f"  - *Agent Guidance*: {v.get('agent_guidance', '')}"
-        )
-    md_lines.append("\n## 5. Exemplary Work & Reference Snippets")
-    for e in accepted_examples:
-        md_lines.append(
-            f"- **{e['title']}** [{e.get('category', 'Pattern')}]: {e.get('description', '')}\n"
-            f"  - *Agent Guidance*: {e.get('agent_guidance', '')}"
-        )
-    md_lines.append("\n## 6. Do / Don't Guardrails")
-    for r in accepted_rules:
-        md_lines.append(
-            f"- **[{r['category']}] DO**: {r['do']} | **DON'T**: {r['dont']}\n"
-            f"  - *Agent Guidance*: {r.get('agent_guidance', '')}"
-        )
+
+def build_brand_json_payload(state: dict[str, Any]) -> dict[str, Any]:
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Brand")
+    brand_id = state.get("id", "default")
+    css_vars = _build_css_variables(active)
+
+    color_tokens: dict[str, Any] = {}
+    for idx, c in enumerate(active["colors"], start=1):
+        slug = re.sub(r"[^a-z0-9]+", "-", str(c.get("name", "")).lower()).strip("-") or f"color-{idx}"
+        color_tokens[f"--brand-{slug}"] = {
+            "name": c.get("name"),
+            "hex": c.get("hex"),
+            "role": c.get("role"),
+            "usage": c.get("usage"),
+            "agent_guidance": c.get("agent_guidance"),
+        }
+
+    typography_tokens: dict[str, Any] = {}
+    for t in active["typography"]:
+        slug = re.sub(r"[^a-z0-9]+", "-", str(t.get("role", "")).lower()).strip("-") or "font"
+        typography_tokens[f"--font-{slug}"] = {
+            "role": t.get("role"),
+            "family": t.get("family"),
+            "fallback": t.get("fallback"),
+            "weight": t.get("weight"),
+            "scale": t.get("scale"),
+            "usage": t.get("usage"),
+            "agent_guidance": t.get("agent_guidance"),
+        }
 
     return {
-        "company_name": state.get("company_name"),
+        "schema_version": "1.0",
+        "id": brand_id,
+        "company_name": company_name,
         "url": state.get("url"),
+        "tagline": state.get("tagline"),
+        "summary": state.get("summary"),
+        "onboarding_source": state.get("onboarding_source", "seed"),
+        "endpoints": {
+            "brand_json": "/brand.json",
+            "skill_md": "/skill.md",
+            "check": "/check",
+            "mcp_uri": f"qontext://brand/{brand_id}/system",
+        },
+        "tokens": {
+            "colors": color_tokens,
+            "typography": typography_tokens,
+            "css_variables": css_vars,
+        },
+        "logos": active["logos"],
+        "colors": active["colors"],
+        "typography": active["typography"],
+        "voice": active["voice"],
+        "examples": active["examples"],
+        "rules": active["rules"],
         "counts": {
             "accepted_logos": len([l for l in state.get("logos", []) if l.get("status") == "accepted"]),
             "accepted_colors": len([c for c in state.get("colors", []) if c.get("status") == "accepted"]),
@@ -1926,8 +1996,770 @@ def export_brand_context() -> dict[str, Any]:
             "accepted_rules": len([r for r in state.get("rules", []) if r.get("status") == "accepted"]),
             "total_items": sum(len(state.get(s, [])) for s in VALID_SECTIONS),
         },
-        "css_variables": "\n".join(css_lines),
-        "agent_markdown": "\n".join(md_lines),
+    }
+
+
+def build_skill_markdown(state: dict[str, Any]) -> str:
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Brand")
+    slug = re.sub(r"[^a-z0-9]+", "-", company_name.lower()).strip("-") or "brand"
+    css_vars = _build_css_variables(active)
+
+    lines = [
+        "---",
+        f"name: {slug}-brand-system",
+        f'description: "Executable brand system, design tokens, voice pillars, and compliance workflow for {company_name} ({state.get("url", "")})"',
+        "version: 1.0.0",
+        "endpoints:",
+        "  brand_json: GET /brand.json",
+        "  skill_md: GET /skill.md",
+        "  check: POST /check",
+        "---",
+        "",
+        f"# {company_name} — Agent Brand Skill (`skill.md`)",
+        "",
+        f"> **Positioning**: {state.get('tagline', '')}",
+        f"> **Aesthetic & Design Language**: {state.get('summary', '')}",
+        f"> **Canonical Source**: `{state.get('url', '')}`",
+        "",
+        "## Agent Workflow & Verification Protocol",
+        "1. **Read Tokens**: Pull live structured tokens from `GET /brand.json` or use the rules below.",
+        "2. **Generate Artifact**: Bind all colours, font families, logos, and copy strictly to approved tokens and voice pillars.",
+        "3. **Verify & Auto-Fix (`POST /check`)**: Before returning any copy or HTML to the user, send `{ \"content\": \"<your output>\" }` to `POST /check`.",
+        "   - **Measured Rules (`type: \"measured\"`)**: Deterministic checks (hex codes, font families, ALL-CAPS headings, banned buzzwords, exclamation marks, unapproved inline styles). Must have **0 violations**.",
+        "   - **Judgement Calls (`type: \"judgement\"`)**: Nuanced taste evaluations (tone of voice cadence, visual hierarchy, hedging qualifiers, human-review flags). Apply suggested fixes or escalate when `needs_human_review` is true.",
+        "",
+        "## 1. Logo System & Mark Guidance",
+    ]
+    for l in active["logos"]:
+        lines.append(
+            f"- **{l.get('name')}** ({l.get('variant', 'Primary')}) — Surface `{l.get('background', '#F7F5F0')}` | "
+            f"Clearspace: {l.get('clearspace', '')} | Usage: {l.get('usage', '')}\n"
+            f"  - *Agent Guidance*: {l.get('agent_guidance', '')}"
+        )
+
+    lines.append("\n## 2. Colour System (Measured Hex Tokens)")
+    for c in active["colors"]:
+        lines.append(
+            f"- **{c.get('name')}** (`{c.get('hex')}`) — *{c.get('role')}*: {c.get('usage')}\n"
+            f"  - *Agent Guidance*: {c.get('agent_guidance', '')}"
+        )
+
+    lines.append("\n## 3. Typography Hierarchy (Measured Font Families)")
+    for t in active["typography"]:
+        lines.append(
+            f"- **{t.get('role')}**: `{t.get('family')}` ({t.get('fallback')}) | Weight `{t.get('weight')}` | Scale `{t.get('scale')}` — {t.get('usage')}\n"
+            f"  - *Agent Guidance*: {t.get('agent_guidance', '')}"
+        )
+
+    lines.append("\n## 4. Tone of Voice Pillars (Judgement & Cadence)")
+    for v in active["voice"]:
+        lines.append(
+            f"- **{v.get('pillar')}**: {v.get('description')} *(Benchmark: \"{v.get('example')}\")*\n"
+            f"  - *Agent Guidance*: {v.get('agent_guidance', '')}"
+        )
+
+    lines.append("\n## 5. Exemplary Work & Reference Snippets")
+    for e in active["examples"]:
+        lines.append(
+            f"- **{e.get('title')}** [{e.get('category', 'Pattern')}]: {e.get('description', '')}\n"
+            f"  - *Agent Guidance*: {e.get('agent_guidance', '')}\n"
+            f"  - *Reference Snippet*:\n```\n{e.get('snippet', '')}\n```"
+        )
+
+    lines.append("\n## 6. Do / Don't Guardrails")
+    for r in active["rules"]:
+        lines.append(
+            f"- **[{r.get('category')}] DO**: {r.get('do')} | **DON'T**: {r.get('dont')}\n"
+            f"  - *Agent Guidance*: {r.get('agent_guidance', '')}"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 7. Ready-to-Use CSS Custom Properties",
+            "```css",
+            css_vars,
+            "```",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _strip_html_tags(raw: str) -> str:
+    no_script = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", raw, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<[^>]+>", " ", no_script)
+    return html.unescape(re.sub(r"\s+", " ", text)).strip()
+
+
+def _hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
+    h = hex_str.lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _nearest_brand_color(target_hex: str, brand_colors: list[dict[str, Any]]) -> dict[str, Any]:
+    if not brand_colors:
+        return {"name": "Primary Brand Token", "hex": "#0B0C0E", "role": "Primary"}
+    try:
+        tr, tg, tb = _hex_to_rgb(target_hex)
+    except Exception:
+        return brand_colors[0]
+    best = brand_colors[0]
+    best_dist = float("inf")
+    for c in brand_colors:
+        c_hex = str(c.get("hex", "#0B0C0E"))
+        try:
+            cr, cg, cb = _hex_to_rgb(c_hex)
+            dist = (tr - cr) ** 2 + (tg - cg) ** 2 + (tb - cb) ** 2
+            if dist < best_dist:
+                best_dist = dist
+                best = c
+        except Exception:
+            continue
+    return best
+
+
+def _to_sentence_case_heading(text: str) -> str:
+    words = text.strip().split()
+    if not words:
+        return text
+    lowered = [w.lower() for w in words]
+    lowered[0] = lowered[0].capitalize()
+    return " ".join(lowered)
+
+
+def call_gemini_for_brand_check(
+    state: dict[str, Any],
+    content: str,
+    detected_format: str,
+    measured_violations: list[dict[str, Any]],
+    context: str | None = None,
+) -> dict[str, Any] | None:
+    """Invoke Gemini REST API to evaluate judgement-call violations and synthesize an on-brand fixed artifact."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    if not _try_consume_daily_gemini_quota():
+        return None
+
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Brand")
+
+    prompt = (
+        f"You are Qontext's Brand Compliance & Taste Evaluator Agent for {company_name}.\n"
+        "Inspect the submitted artifact (copy or HTML) against the active brand system.\n"
+        "Deterministic 'measured' rule violations have already been scanned. Your job is to:\n"
+        "1. Identify nuanced 'judgement' call violations (tone of voice drift, hedging language, visual/structural coherence, audience mismatch, or off-brand phrasing) with concrete fixes.\n"
+        "2. Provide a clean, on-brand `fixed_content` version that resolves both the measured violations and your judgement calls.\n\n"
+        f"Brand Positioning: {state.get('tagline', '')}\n"
+        f"Brand Summary: {state.get('summary', '')}\n"
+        f"Active Colours: {json.dumps(active['colors'])}\n"
+        f"Active Typography: {json.dumps(active['typography'])}\n"
+        f"Active Voice Pillars: {json.dumps(active['voice'])}\n"
+        f"Active Guardrails: {json.dumps(active['rules'])}\n"
+        f"Already Detected Measured Violations: {json.dumps(measured_violations)}\n"
+        f"Artifact Format: {detected_format}\n"
+        f"Extra Context: {context or 'Standard brand compliance check'}\n"
+        f"Submitted Content:\n{content}\n\n"
+        "Return ONLY valid JSON matching this structure:\n"
+        "{\n"
+        '  "judgement_violations": [\n'
+        "    {\n"
+        '      "category": "Tone of Voice / Visual Coherence / Editorial Taste",\n'
+        '      "rule": "Name of voice pillar or taste principle",\n'
+        '      "severity": "warning",\n'
+        '      "excerpt": "Exact offending snippet from input",\n'
+        '      "message": "Why this violates brand judgment",\n'
+        '      "fix": "Concrete rewrite or structural fix",\n'
+        '      "replacement": "Exact replacement text/markup for the excerpt",\n'
+        '      "confidence": 0.88,\n'
+        '      "needs_human_review": false\n'
+        "    }\n"
+        "  ],\n"
+        '  "fixed_content": "Complete corrected copy or HTML with all fixes applied",\n'
+        '  "summary": "One-sentence executive assessment of brand alignment"\n'
+        "}"
+    )
+
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                endpoint,
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Content-Type": "application/json",
+                },
+                json=body,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                return None
+            parts = candidates[0].get("content", {}).get("parts", [])
+            if not parts or "text" not in parts[0]:
+                return None
+            return _extract_json_block(parts[0]["text"])
+    except Exception:
+        return None
+
+
+def evaluate_brand_compliance(
+    state: dict[str, Any],
+    content: str,
+    format_hint: str | None = "auto",
+    context: str | None = None,
+) -> dict[str, Any]:
+    """
+    Evaluate a piece of copy or HTML against the active brand system.
+    Separates deterministic Measured Rules ('measured') from nuanced Judgement Calls ('judgement'),
+    attaching a concrete fix to every violation and generating a corrected output.
+    """
+    active = _active_brand_items(state)
+    company_name = state.get("company_name", "Brand")
+    has_html_tags = bool(re.search(r"<(section|div|span|p|h[1-6]|header|article|button|a|style|svg|code|kbd)\b[^>]*>", content, re.IGNORECASE))
+    if format_hint in {"html", "copy"}:
+        detected_format = format_hint
+    else:
+        detected_format = "html" if has_html_tags else "copy"
+
+    plain_text = _strip_html_tags(content) if (has_html_tags or detected_format == "html") else content.strip()
+    fixed_content = content
+
+    measured_violations: list[dict[str, Any]] = []
+    judgement_violations: list[dict[str, Any]] = []
+    passed_checks: list[str] = []
+
+    approved_colors = active.get("colors", [])
+    approved_hex_map = {str(c.get("hex", "")).upper(): c for c in approved_colors if c.get("hex")}
+    approved_typo = active.get("typography", [])
+    primary_display_font = approved_typo[0].get("family", "Instrument Serif") if approved_typo else "Instrument Serif"
+    primary_body_font = approved_typo[1].get("family", "Inter") if len(approved_typo) > 1 else primary_display_font
+
+    # --- 1. MEASURED RULES (Deterministic token, lexical, and structural checks) ---
+
+    # 1a. Hex colour check against approved palette
+    found_hexes = list(dict.fromkeys(re.findall(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b", content)))
+    off_palette_found = False
+    for raw_hex in found_hexes:
+        norm_hex = raw_hex.upper()
+        if len(norm_hex) == 4:
+            norm_hex = "#" + "".join(ch * 2 for ch in norm_hex[1:])
+        if approved_hex_map and norm_hex not in approved_hex_map:
+            off_palette_found = True
+            nearest = _nearest_brand_color(norm_hex, approved_colors)
+            nearest_hex = str(nearest.get("hex", "#0B0C0E")).upper()
+            nearest_name = str(nearest.get("name", "Brand Token"))
+            v_id = f"chk-m-{len(measured_violations) + 1}"
+            fix_msg = f"Replace off-palette colour `{raw_hex}` with approved token `{nearest_hex}` ({nearest_name} — {nearest.get('role', 'Token')})."
+            measured_violations.append(
+                {
+                    "id": v_id,
+                    "type": "measured",
+                    "check_type": "measured",
+                    "category": "Colour Tokens",
+                    "rule": f"Approved Colour Palette ({', '.join(approved_hex_map.keys())})",
+                    "severity": "error",
+                    "excerpt": raw_hex,
+                    "message": f"Unapproved hex colour `{raw_hex}` is not in {company_name}'s accepted colour system.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": nearest_hex,
+                    "confidence": 1.0,
+                    "needs_human_review": False,
+                }
+            )
+            fixed_content = re.sub(re.escape(raw_hex), nearest_hex, fixed_content)
+    if found_hexes and not off_palette_found:
+        passed_checks.append(f"All {len(found_hexes)} hex colour token(s) match the approved {company_name} palette.")
+
+    # 1b. Font family check in HTML / CSS
+    approved_font_names: set[str] = set()
+    for t in approved_typo:
+        fam = str(t.get("family", "")).strip()
+        if fam:
+            approved_font_names.add(fam.lower())
+        for fb in str(t.get("fallback", "")).split(","):
+            fb_clean = fb.strip(" \"'").lower()
+            if fb_clean:
+                approved_font_names.add(fb_clean)
+    generic_safe_fonts = {"sans-serif", "serif", "monospace", "system-ui", "-apple-system", "inherit"}
+
+    font_decls = re.findall(r"font-family\s*:\s*([^;\"'>}]+)", content, flags=re.IGNORECASE)
+    unapproved_font_found = False
+    for decl in font_decls:
+        primary_decl = decl.split(",")[0].strip(" \"'")
+        if not primary_decl:
+            continue
+        if primary_decl.lower() not in approved_font_names and primary_decl.lower() not in generic_safe_fonts:
+            unapproved_font_found = True
+            v_id = f"chk-m-{len(measured_violations) + 1}"
+            fix_msg = f"Replace unapproved font `{primary_decl}` with `{primary_display_font}` (Display) or `{primary_body_font}` (UI/Body)."
+            measured_violations.append(
+                {
+                    "id": v_id,
+                    "type": "measured",
+                    "check_type": "measured",
+                    "category": "Typography Tokens",
+                    "rule": f"Approved Type Hierarchy ({', '.join(t.get('family', '') for t in approved_typo)})",
+                    "severity": "error",
+                    "excerpt": f"font-family: {decl.strip()}",
+                    "message": f"Font family `{primary_decl}` is outside {company_name}'s approved typographic scale.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": primary_display_font,
+                    "confidence": 1.0,
+                    "needs_human_review": False,
+                }
+            )
+            fixed_content = fixed_content.replace(primary_decl, primary_display_font)
+    if font_decls and not unapproved_font_found:
+        passed_checks.append("All declared CSS font-family rules match approved typography tokens.")
+
+    # 1c. Exclamation mark guardrail check
+    if "!" in plain_text:
+        excl_count = plain_text.count("!")
+        excl_match = re.search(r"[^.!?\n]*!+", plain_text)
+        excerpt_excl = excl_match.group(0).strip() if excl_match else "!"
+        cleaned_excerpt = re.sub(r"!+", ".", excerpt_excl)
+        v_id = f"chk-m-{len(measured_violations) + 1}"
+        fix_msg = f"Replace exclamation mark(s) with periods (`{cleaned_excerpt}`) to maintain calm, authoritative cadence."
+        measured_violations.append(
+            {
+                "id": v_id,
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Voice & Punctuation Guardrail",
+                "rule": "Zero exclamation marks in product UI or editorial copy",
+                "severity": "error",
+                "excerpt": excerpt_excl,
+                "message": f"Detected {excl_count} exclamation mark(s); {company_name} guardrails forbid exclamation points.",
+                "fix": fix_msg,
+                "suggested_fix": fix_msg,
+                "replacement": cleaned_excerpt,
+                "confidence": 1.0,
+                "needs_human_review": False,
+            }
+        )
+        fixed_content = re.sub(r"!+", ".", fixed_content)
+    else:
+        passed_checks.append("Zero exclamation marks detected (passes punctuation restraint guardrail).")
+
+    # 1d. Banned hype buzzwords check
+    detected_buzzwords: list[str] = []
+    for word in BANNED_HYPE_WORDS:
+        pattern = rf"\b{re.escape(word)}\b"
+        if re.search(pattern, plain_text, flags=re.IGNORECASE):
+            detected_buzzwords.append(word)
+
+    if detected_buzzwords:
+        for bw in detected_buzzwords:
+            match_bw = re.search(rf"\b({re.escape(bw)})\b", plain_text, flags=re.IGNORECASE)
+            exact_bw = match_bw.group(1) if match_bw else bw
+            replacement_word = "deterministic" if bw.lower() in {"magic", "magical", "revolutionary", "supercharge"} else "precision-engineered"
+            v_id = f"chk-m-{len(measured_violations) + 1}"
+            fix_msg = f"Remove banned hype term `{exact_bw}` and substitute concrete mechanism terminology (e.g. `{replacement_word}`)."
+            measured_violations.append(
+                {
+                    "id": v_id,
+                    "type": "measured",
+                    "check_type": "measured",
+                    "category": "Lexical Guardrail",
+                    "rule": "Ban breathless AI clichés and hype superlatives",
+                    "severity": "error",
+                    "excerpt": exact_bw,
+                    "message": f"Banned buzzword `{exact_bw}` violates {company_name}'s lexical guardrail against marketing fluff.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": replacement_word,
+                    "confidence": 1.0,
+                    "needs_human_review": False,
+                }
+            )
+            fixed_content = re.sub(rf"\b{re.escape(bw)}\b", replacement_word, fixed_content, flags=re.IGNORECASE)
+    else:
+        passed_checks.append("Passed lexical scan against banned hype buzzwords.")
+
+    # 1e. ALL CAPS headline or sentence check
+    all_caps_flagged = False
+    for h_match in re.finditer(r"<(h[1-3])\b[^>]*>(.*?)</\1>", content, flags=re.IGNORECASE | re.DOTALL):
+        h_inner = _strip_html_tags(h_match.group(2))
+        alpha_chars = [ch for ch in h_inner if ch.isalpha()]
+        if len(h_inner.split()) >= 2 and len(alpha_chars) >= 6 and h_inner.isupper():
+            all_caps_flagged = True
+            sentence_cased = _to_sentence_case_heading(h_inner)
+            v_id = f"chk-m-{len(measured_violations) + 1}"
+            fix_msg = f"Convert ALL-CAPS heading `{h_inner}` to sentence case: `{sentence_cased}`."
+            measured_violations.append(
+                {
+                    "id": v_id,
+                    "type": "measured",
+                    "check_type": "measured",
+                    "category": "Typographic Casing",
+                    "rule": "Set headlines in sentence case; never set headlines in ALL CAPS",
+                    "severity": "error",
+                    "excerpt": h_inner,
+                    "message": f"Heading `{h_inner}` is set in ALL CAPS, violating sentence-case headline rules.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": sentence_cased,
+                    "confidence": 1.0,
+                    "needs_human_review": False,
+                }
+            )
+            fixed_content = fixed_content.replace(h_inner, sentence_cased)
+
+    if not all_caps_flagged:
+        # Check plain text lines for multi-word ALL CAPS sentences (3+ uppercase words)
+        for line in plain_text.splitlines():
+            stripped_line = line.strip()
+            words = stripped_line.split()
+            alpha_words = [re.sub(r"[^A-Za-z]", "", w) for w in words]
+            alpha_words = [w for w in alpha_words if len(w) >= 2]
+            if len(alpha_words) >= 3 and all(w.isupper() for w in alpha_words):
+                # Ignore short technical eyebrows like "MCP // BRAND SYSTEM"
+                if "//" in stripped_line and len(alpha_words) <= 4:
+                    continue
+                sentence_cased = _to_sentence_case_heading(stripped_line)
+                v_id = f"chk-m-{len(measured_violations) + 1}"
+                fix_msg = f"Convert ALL-CAPS phrase `{stripped_line}` to sentence case: `{sentence_cased}`."
+                measured_violations.append(
+                    {
+                        "id": v_id,
+                        "type": "measured",
+                        "check_type": "measured",
+                        "category": "Typographic Casing",
+                        "rule": "Never set headlines or full sentences in ALL CAPS",
+                        "severity": "error",
+                        "excerpt": stripped_line,
+                        "message": f"ALL-CAPS text `{stripped_line}` violates sentence-case typography rules.",
+                        "fix": fix_msg,
+                        "suggested_fix": fix_msg,
+                        "replacement": sentence_cased,
+                        "confidence": 1.0,
+                        "needs_human_review": False,
+                    }
+                )
+                fixed_content = fixed_content.replace(stripped_line, sentence_cased)
+                break
+
+    # 1f. Prohibited layout / CSS surface patterns (neon gradients, heavy drop-shadows, centered body copy)
+    if re.search(r"linear-gradient\s*\(", content, flags=re.IGNORECASE):
+        grad_match = re.search(r"linear-gradient\([^)]+\)", content, flags=re.IGNORECASE)
+        grad_excerpt = grad_match.group(0) if grad_match else "linear-gradient(...)"
+        primary_canvas = approved_colors[1]["hex"] if len(approved_colors) > 1 else (approved_colors[0]["hex"] if approved_colors else "#F7F5F0")
+        v_id = f"chk-m-{len(measured_violations) + 1}"
+        fix_msg = f"Replace gradient `{grad_excerpt}` with a solid structural surface token (`{primary_canvas}`) and 1px hairline border."
+        measured_violations.append(
+            {
+                "id": v_id,
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Colour & Surfaces",
+                "rule": "Never apply multi-stop gradients; anchor layouts in solid brand surface tokens",
+                "severity": "error",
+                "excerpt": grad_excerpt,
+                "message": "Detected CSS `linear-gradient(...)` which violates solid surface & 1px grid discipline.",
+                "fix": fix_msg,
+                "suggested_fix": fix_msg,
+                "replacement": primary_canvas,
+                "confidence": 0.98,
+                "needs_human_review": False,
+            }
+        )
+        fixed_content = re.sub(r"linear-gradient\([^)]+\)", primary_canvas, fixed_content, flags=re.IGNORECASE)
+
+    if re.search(r"text-align\s*:\s*center|class=[\"'][^\"']*\btext-center\b", content, flags=re.IGNORECASE) and len(plain_text) > 120:
+        v_id = f"chk-m-{len(measured_violations) + 1}"
+        fix_msg = "Left-align body copy (`text-align: left`) for any block exceeding 120 characters."
+        measured_violations.append(
+            {
+                "id": v_id,
+                "type": "measured",
+                "check_type": "measured",
+                "category": "Layout & Spacing",
+                "rule": "Do not center-align long body paragraphs (>120 characters)",
+                "severity": "warning",
+                "excerpt": "text-align: center",
+                "message": "Center-aligned longform copy reduces editorial readability along the Swiss grid.",
+                "fix": fix_msg,
+                "suggested_fix": fix_msg,
+                "replacement": "text-align: left",
+                "confidence": 0.95,
+                "needs_human_review": False,
+            }
+        )
+        fixed_content = re.sub(r"text-align\s*:\s*center", "text-align: left", fixed_content, flags=re.IGNORECASE)
+        fixed_content = re.sub(r"\btext-center\b", "text-left", fixed_content)
+
+    # --- 2. JUDGEMENT CALLS (Tone, Taste, Cadence, and Visual Coherence via Gemini or Heuristics) ---
+    gemini_eval = call_gemini_for_brand_check(
+        state=state,
+        content=content,
+        detected_format=detected_format,
+        measured_violations=measured_violations,
+        context=context,
+    )
+    source = "heuristic"
+
+    if gemini_eval and isinstance(gemini_eval.get("judgement_violations"), list):
+        source = "gemini"
+        for idx, gv in enumerate(gemini_eval["judgement_violations"], start=1):
+            if not isinstance(gv, dict):
+                continue
+            fix_str = str(gv.get("fix") or gv.get("suggested_fix") or "Rewrite in concise, practitioner-first prose.")
+            judgement_violations.append(
+                {
+                    "id": f"chk-j-{idx}",
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "category": str(gv.get("category") or "Tone & Editorial Judgement"),
+                    "rule": str(gv.get("rule") or "Brand Voice & Taste Alignment"),
+                    "severity": str(gv.get("severity") or "warning"),
+                    "excerpt": str(gv.get("excerpt") or plain_text[:90]),
+                    "message": str(gv.get("message") or "Nuanced tone or visual hierarchy drift requires taste refinement."),
+                    "fix": fix_str,
+                    "suggested_fix": fix_str,
+                    "replacement": str(gv.get("replacement") or ""),
+                    "confidence": float(gv.get("confidence", 0.86)),
+                    "needs_human_review": bool(gv.get("needs_human_review", False)),
+                }
+            )
+        if gemini_eval.get("fixed_content") and str(gemini_eval["fixed_content"]).strip():
+            fixed_content = str(gemini_eval["fixed_content"]).strip()
+
+    # Deterministic Judgement Call analyzers (run when heuristic or to complement sparse Gemini output)
+    if source == "heuristic":
+        # 2a. Hedging & weak authority language check
+        for hedge in HEDGING_PHRASES:
+            h_match = re.search(rf"\b({re.escape(hedge)})\b", plain_text, flags=re.IGNORECASE)
+            if h_match:
+                exact_hedge = h_match.group(1)
+                v_id = f"chk-j-{len(judgement_violations) + 1}"
+                voice_pillar = active["voice"][1]["pillar"] if len(active["voice"]) > 1 else (active["voice"][0]["pillar"] if active["voice"] else "Opinionated Taste")
+                fix_msg = f"Remove hedging qualifier `{exact_hedge}` and state the product capability with direct declarative authority."
+                judgement_violations.append(
+                    {
+                        "id": v_id,
+                        "type": "judgement",
+                        "check_type": "judgement",
+                        "category": "Tone of Voice (Judgement)",
+                        "rule": f"Voice Pillar: {voice_pillar} — avoid hedging qualifiers",
+                        "severity": "warning",
+                        "excerpt": exact_hedge,
+                        "message": f"Hedging phrase `{exact_hedge}` weakens editorial authority and sounds tentative.",
+                        "fix": fix_msg,
+                        "suggested_fix": fix_msg,
+                        "replacement": "",
+                        "confidence": 0.89,
+                        "needs_human_review": False,
+                    }
+                )
+                fixed_content = re.sub(rf"\b{re.escape(hedge)}\s*", "", fixed_content, flags=re.IGNORECASE)
+                break
+
+        # 2b. Sentence length & rhythmic cadence check (target <= 22 words per sentence)
+        sentences = [s.strip() for s in re.split(r"[.!?]+", plain_text) if s.strip()]
+        for sent in sentences:
+            words = sent.split()
+            if len(words) > 24:
+                v_id = f"chk-j-{len(judgement_violations) + 1}"
+                midpoint = len(words) // 2
+                split_suggestion = " ".join(words[:midpoint]).rstrip(",;") + ". " + " ".join(words[midpoint:]).capitalize() + "."
+                fix_msg = f"Split this {len(words)}-word sentence into two declarative clauses under 22 words: \"{split_suggestion}\""
+                judgement_violations.append(
+                    {
+                        "id": v_id,
+                        "type": "judgement",
+                        "check_type": "judgement",
+                        "category": "Voice Cadence (Judgement)",
+                        "rule": "Write declarative sentences under 22 words with punchy rhythm",
+                        "severity": "warning",
+                        "excerpt": sent[:120] + ("..." if len(sent) > 120 else ""),
+                        "message": f"Sentence runs {len(words)} words, diluting the crisp architectural cadence expected of {company_name}.",
+                        "fix": fix_msg,
+                        "suggested_fix": fix_msg,
+                        "replacement": split_suggestion,
+                        "confidence": 0.84,
+                        "needs_human_review": False,
+                    }
+                )
+                break
+
+        # 2c. Rhetorical question opening check
+        if plain_text.lstrip().endswith("?") or re.match(r"^(are you|do you|what if|ever wondered|tired of)\b", plain_text.strip(), flags=re.IGNORECASE):
+            q_match = re.search(r"[^.!?\n]*\?", plain_text)
+            q_excerpt = q_match.group(0).strip() if q_match else plain_text[:80]
+            benchmark_ex = active["voice"][0]["example"] if active["voice"] else f"{company_name} codifies design taste for every agent."
+            v_id = f"chk-j-{len(judgement_violations) + 1}"
+            fix_msg = f"Replace rhetorical question `{q_excerpt}` with a direct point-of-view statement (e.g. \"{benchmark_ex}\")."
+            judgement_violations.append(
+                {
+                    "id": v_id,
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "category": "Editorial Posture (Judgement)",
+                    "rule": "Open sections with a clear point of view rather than rhetorical questions",
+                    "severity": "warning",
+                    "excerpt": q_excerpt,
+                    "message": "Opening with a rhetorical sales question feels generic rather than practitioner-first.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": benchmark_ex,
+                    "confidence": 0.86,
+                    "needs_human_review": True,
+                }
+            )
+
+        # 2d. Vague marketing claims without concrete mechanisms or tokens
+        vague_terms = [w for w in ("intuitive", "powerful", "robust", "effortless", "better", "amazing", "incredible", "awesome") if re.search(rf"\b{w}\b", plain_text, flags=re.IGNORECASE)]
+        if vague_terms:
+            vt = vague_terms[0]
+            v_id = f"chk-j-{len(judgement_violations) + 1}"
+            fix_msg = f"Replace abstract adjective `{vt}` with a concrete specification or mechanism (e.g. '1px structural grid', 'zero-drift MCP tokens')."
+            judgement_violations.append(
+                {
+                    "id": v_id,
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "category": "Architectural Clarity (Judgement)",
+                    "rule": "Replace vague adjectives with concrete nouns and measurable specifications",
+                    "severity": "warning",
+                    "excerpt": vt,
+                    "message": f"Generic adjective `{vt}` lacks the systems-engineering specificity of {company_name}'s voice.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": "verifiable",
+                    "confidence": 0.85,
+                    "needs_human_review": False,
+                }
+            )
+            fixed_content = re.sub(rf"\b{re.escape(vt)}\b", "verifiable", fixed_content, flags=re.IGNORECASE)
+
+        # 2e. HTML visual hierarchy judgement check (missing brand token binding or eyebrow contrast)
+        if detected_format == "html" and "<h1" in content.lower() and not found_hexes and "var(--brand-" not in content:
+            primary_ink = approved_colors[0]["hex"] if approved_colors else "#0B0C0E"
+            primary_canvas = approved_colors[1]["hex"] if len(approved_colors) > 1 else "#F7F5F0"
+            v_id = f"chk-j-{len(judgement_violations) + 1}"
+            fix_msg = f"Bind the container to {company_name} surface tokens (`background: {primary_canvas}; color: {primary_ink}`) and set H1 in `{primary_display_font}`."
+            judgement_violations.append(
+                {
+                    "id": v_id,
+                    "type": "judgement",
+                    "check_type": "judgement",
+                    "category": "Visual Coherence (Judgement)",
+                    "rule": "Hero & heading blocks must explicitly bind brand surface tokens and display typography",
+                    "severity": "info",
+                    "excerpt": content[:100],
+                    "message": "HTML heading block does not reference any brand surface hex tokens or CSS custom properties.",
+                    "fix": fix_msg,
+                    "suggested_fix": fix_msg,
+                    "replacement": f'style="background:{primary_canvas};color:{primary_ink};font-family:\'{primary_display_font}\',serif"',
+                    "confidence": 0.82,
+                    "needs_human_review": True,
+                }
+            )
+
+    if not judgement_violations:
+        passed_checks.append(f"Tone of voice and structural hierarchy align with {company_name}'s editorial taste.")
+
+    all_violations = measured_violations + judgement_violations
+    measured_penalty = len(measured_violations) * 16
+    judgement_penalty = len(judgement_violations) * 9
+    score = max(0, 100 - measured_penalty - judgement_penalty)
+    needs_human_review = any(v.get("needs_human_review") for v in all_violations) or len(judgement_violations) >= 2
+
+    if not all_violations:
+        summary_text = f"100/100 — Artifact passes all measured token rules and judgement taste checks for {company_name}."
+    else:
+        summary_text = (
+            f"Found {len(all_violations)} violation(s) ({len(measured_violations)} measured rule(s), "
+            f"{len(judgement_violations)} judgement call(s)) against {company_name}."
+        )
+        if gemini_eval and gemini_eval.get("summary"):
+            summary_text = str(gemini_eval["summary"])
+
+    return {
+        "company_name": company_name,
+        "format": detected_format,
+        "source": source,
+        "passed": len(all_violations) == 0,
+        "score": score,
+        "needs_human_review": needs_human_review,
+        "summary": summary_text,
+        "counts": {
+            "total_violations": len(all_violations),
+            "measured": len(measured_violations),
+            "judgement": len(judgement_violations),
+            "passed_checks": len(passed_checks),
+        },
+        "violations": all_violations,
+        "measured_violations": measured_violations,
+        "judgement_violations": judgement_violations,
+        "passed_checks": passed_checks,
+        "original_content": content,
+        "fixed_content": fixed_content,
+    }
+
+
+@app.get("/brand.json")
+@app.get("/api/brand.json")
+def get_brand_json_export() -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_brand_state()
+        return build_brand_json_payload(state)
+
+
+@app.get("/skill.md", response_class=PlainTextResponse)
+@app.get("/api/skill.md", response_class=PlainTextResponse)
+def get_skill_markdown_export() -> PlainTextResponse:
+    with STATE_LOCK:
+        state = load_brand_state()
+        md = build_skill_markdown(state)
+        return PlainTextResponse(content=md, media_type="text/markdown; charset=utf-8")
+
+
+@app.post("/check")
+@app.post("/api/check")
+def check_brand_artifact(req: BrandCheckRequest, request: Request) -> dict[str, Any]:
+    _enforce_per_ip_rate_limit(_get_client_ip(request))
+    with STATE_LOCK:
+        state = copy.deepcopy(load_brand_state())
+    return evaluate_brand_compliance(
+        state=state,
+        content=req.content or "",
+        format_hint=req.format,
+        context=req.context,
+    )
+
+
+@app.get("/api/brand/export")
+def export_brand_context() -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_brand_state()
+        brand_json = build_brand_json_payload(state)
+        skill_md = build_skill_markdown(state)
+
+    return {
+        "company_name": state.get("company_name"),
+        "url": state.get("url"),
+        "counts": brand_json["counts"],
+        "css_variables": brand_json["tokens"]["css_variables"],
+        "agent_markdown": skill_md,
+        "skill_md": skill_md,
+        "brand_json": brand_json,
         "mcp_resource": {
             "uri": f"qontext://brand/{state.get('id', 'default')}/system",
             "mimeType": "application/json",
@@ -1936,12 +2768,12 @@ def export_brand_context() -> dict[str, Any]:
                 "url": state.get("url"),
                 "tagline": state.get("tagline"),
                 "summary": state.get("summary"),
-                "logos": accepted_logos,
-                "colors": accepted_colors,
-                "typography": accepted_typo,
-                "voice": accepted_voice,
-                "examples": accepted_examples,
-                "rules": accepted_rules,
+                "logos": brand_json["logos"],
+                "colors": brand_json["colors"],
+                "typography": brand_json["typography"],
+                "voice": brand_json["voice"],
+                "examples": brand_json["examples"],
+                "rules": brand_json["rules"],
             },
         },
     }

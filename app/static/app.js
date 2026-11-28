@@ -569,11 +569,15 @@
     document.getElementById("exportModal").classList.remove("hidden");
   }
 
+  let latestCheckResult = null;
+
   function updateExportModalView() {
     if (!exportPayload) return;
     const out = document.getElementById("exportCodeOutput");
     if (activeExportTab === "markdown") {
-      out.textContent = exportPayload.agent_markdown || "";
+      out.textContent = exportPayload.skill_md || exportPayload.agent_markdown || "";
+    } else if (activeExportTab === "brand_json") {
+      out.textContent = JSON.stringify(exportPayload.brand_json || exportPayload, null, 2);
     } else if (activeExportTab === "css") {
       out.textContent = exportPayload.css_variables || "";
     } else {
@@ -582,6 +586,102 @@
     const c = exportPayload.counts || {};
     document.getElementById("exportStatsLabel").textContent =
       `${c.total_items || 0} total brand items (${c.accepted_logos || 0} logos, ${c.accepted_colors || 0} colours, ${c.accepted_typography || 0} type, ${c.accepted_voice || 0} voice, ${c.accepted_examples || 0} examples, ${c.accepted_rules || 0} rules)`;
+  }
+
+  function renderViolationCardHtml(v) {
+    const isMeasured = v.type === "measured";
+    const borderCls = isMeasured ? "border-rose-600/30 bg-white" : "border-amber-600/30 bg-white";
+    const pillCls = isMeasured
+      ? "bg-rose-100 text-rose-900 border-rose-300"
+      : "bg-amber-100 text-amber-900 border-amber-300";
+    const typeLabel = isMeasured ? "MEASURED RULE" : "JUDGEMENT CALL";
+    const humanTag = v.needs_human_review
+      ? `<span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-semibold">Human Review</span>`
+      : "";
+    return `
+      <div class="p-3.5 rounded-lg border ${borderCls} space-y-2 shadow-xs">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded border font-semibold ${pillCls}">${typeLabel}</span>
+            <span class="font-mono-code text-[11px] font-semibold text-[#0B0C0E]">${escapeHtml(v.category)}</span>
+          </div>
+          ${humanTag}
+        </div>
+        <p class="text-xs text-[#0B0C0E] leading-relaxed">${escapeHtml(v.message)}</p>
+        ${
+          v.excerpt
+            ? `<div class="px-2.5 py-1.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/10 font-mono-code text-[11px] text-rose-800 truncate">Excerpt: ${escapeHtml(v.excerpt)}</div>`
+            : ""
+        }
+        <div class="p-2.5 rounded bg-[#0F1115] text-emerald-300 font-mono-code text-[11px] leading-relaxed">
+          <span class="text-[#FF4F1F] uppercase font-semibold">Fix → </span>${escapeHtml(v.fix)}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCheckResult(data) {
+    latestCheckResult = data;
+    const container = document.getElementById("checkResultsContainer");
+    if (!container) return;
+    container.classList.remove("hidden");
+
+    const scoreBadge = document.getElementById("checkScoreBadge");
+    if (scoreBadge) {
+      scoreBadge.textContent = `${data.score ?? 100} / 100 ${data.passed ? "PASSED" : "NEEDS FIXES"}`;
+      scoreBadge.className = data.passed
+        ? "font-mono-code text-xs uppercase px-2.5 py-0.5 rounded font-semibold bg-emerald-400 text-black"
+        : "font-mono-code text-xs uppercase px-2.5 py-0.5 rounded font-semibold bg-[#FF4F1F] text-white";
+    }
+
+    const sourceBadge = document.getElementById("checkSourceBadge");
+    if (sourceBadge) {
+      sourceBadge.textContent = `ENGINE: ${(data.source || "heuristic").toUpperCase()} (${(data.format || "copy").toUpperCase()})`;
+    }
+
+    const humanBadge = document.getElementById("checkHumanReviewBadge");
+    if (humanBadge) {
+      if (data.needs_human_review) {
+        humanBadge.classList.remove("hidden");
+      } else {
+        humanBadge.classList.add("hidden");
+      }
+    }
+
+    const summaryText = document.getElementById("checkSummaryText");
+    if (summaryText) {
+      summaryText.textContent = data.summary || "";
+    }
+
+    const measuredList = data.measured_violations || [];
+    const judgementList = data.judgement_violations || [];
+
+    const mBadge = document.getElementById("measuredCountBadge");
+    if (mBadge) mBadge.textContent = `${measuredList.length} violation(s)`;
+
+    const jBadge = document.getElementById("judgementCountBadge");
+    if (jBadge) jBadge.textContent = `${judgementList.length} call(s)`;
+
+    const mContainer = document.getElementById("measuredViolationsList");
+    if (mContainer) {
+      mContainer.innerHTML =
+        measuredList.length > 0
+          ? measuredList.map(renderViolationCardHtml).join("")
+          : `<div class="p-3 rounded-lg bg-emerald-50 border border-emerald-600/20 text-emerald-900 font-mono-code text-xs">✓ All measured rules passed (hex palette, font families, casing, punctuation, lexical ban list).</div>`;
+    }
+
+    const jContainer = document.getElementById("judgementViolationsList");
+    if (jContainer) {
+      jContainer.innerHTML =
+        judgementList.length > 0
+          ? judgementList.map(renderViolationCardHtml).join("")
+          : `<div class="p-3 rounded-lg bg-emerald-50 border border-emerald-600/20 text-emerald-900 font-mono-code text-xs">✓ All judgement calls aligned (editorial voice, cadence, authority, and token coherence).</div>`;
+    }
+
+    const fixedPre = document.getElementById("checkFixedOutputPre");
+    if (fixedPre) {
+      fixedPre.textContent = data.fixed_content || data.original_content || "";
+    }
   }
 
   function bindEvents() {
@@ -929,6 +1029,105 @@
       navigator.clipboard?.writeText(text);
       showToast("Copied Agent Context payload to clipboard");
     });
+
+    // Brand in Action Checker form & sample buttons
+    const checkContentInput = document.getElementById("checkContentInput");
+    const checkFormatSelect = document.getElementById("checkFormatSelect");
+    const brandCheckForm = document.getElementById("brandCheckForm");
+
+    const sampleBadCopyBtn = document.getElementById("sampleBadCopyBtn");
+    if (sampleBadCopyBtn && checkContentInput) {
+      sampleBadCopyBtn.addEventListener("click", () => {
+        checkContentInput.value =
+          "ARE YOU TIRED OF BRAND DRIFT? Maybe Qontext can sort of supercharge your revolutionary workflow with next-gen magic and seamless AI!";
+        if (checkFormatSelect) checkFormatSelect.value = "copy";
+      });
+    }
+
+    const sampleBadHtmlBtn = document.getElementById("sampleBadHtmlBtn");
+    if (sampleBadHtmlBtn && checkContentInput) {
+      sampleBadHtmlBtn.addEventListener("click", () => {
+        checkContentInput.value =
+          '<section style="background: linear-gradient(90deg, #FF00FF, #00FFFF); color: #123456; font-family: Comic Sans MS, cursive;">\n' +
+          "  <h1>UNLEASH REVOLUTIONARY BRAND MAGIC!</h1>\n" +
+          "  <p>We sort of think our intuitive platform will maybe help your team build better.</p>\n" +
+          "</section>";
+        if (checkFormatSelect) checkFormatSelect.value = "html";
+      });
+    }
+
+    const sampleCleanBtn = document.getElementById("sampleCleanBtn");
+    if (sampleCleanBtn && checkContentInput) {
+      sampleCleanBtn.addEventListener("click", () => {
+        const colors = (currentBrand && currentBrand.colors) || [];
+        const darkHex = (colors[0] && colors[0].hex) || "#0B0C0E";
+        const lightHex = (colors[1] && colors[1].hex) || "#F7F5F0";
+        const headFont =
+          (currentBrand && currentBrand.typography && currentBrand.typography[0] && currentBrand.typography[0].family) ||
+          "Instrument Serif";
+        checkContentInput.value =
+          `<section style="background: ${lightHex}; color: ${darkHex}; font-family: '${headFont}', serif; border: 1px solid rgba(11,12,14,0.12); padding: 24px;">\n` +
+          `  <h1>Taste codified for every agent you run.</h1>\n` +
+          `  <p>Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass.</p>\n` +
+          `</section>`;
+        if (checkFormatSelect) checkFormatSelect.value = "html";
+      });
+    }
+
+    if (brandCheckForm && checkContentInput) {
+      brandCheckForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("runCheckSubmitBtn");
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Checking Brand Rules & Judgement...";
+        try {
+          const res = await fetch("/check", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              content: checkContentInput.value,
+              format: checkFormatSelect ? checkFormatSelect.value : "auto",
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            showToast(typeof data.detail === "string" ? data.detail : "Check failed");
+          } else {
+            renderCheckResult(data);
+            showToast(
+              data.passed
+                ? "Artifact passed all brand checks (100/100)"
+                : `Found ${data.counts?.total_violations || 0} brand violation(s)`
+            );
+          }
+        } catch (err) {
+          showToast("Network error running brand check");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      });
+    }
+
+    const applyFixedContentBtn = document.getElementById("applyFixedContentBtn");
+    if (applyFixedContentBtn && checkContentInput) {
+      applyFixedContentBtn.addEventListener("click", () => {
+        if (latestCheckResult && latestCheckResult.fixed_content) {
+          checkContentInput.value = latestCheckResult.fixed_content;
+          showToast("Applied suggested fixes to editor");
+        }
+      });
+    }
+
+    const copyFixedContentBtn = document.getElementById("copyFixedContentBtn");
+    if (copyFixedContentBtn) {
+      copyFixedContentBtn.addEventListener("click", () => {
+        const text = document.getElementById("checkFixedOutputPre")?.textContent || "";
+        navigator.clipboard?.writeText(text);
+        showToast("Copied fixed output to clipboard");
+      });
+    }
   }
 
   document.addEventListener("DOMContentLoaded", () => {

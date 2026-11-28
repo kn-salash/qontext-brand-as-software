@@ -166,6 +166,10 @@
           <span>06. Do / Don't Guardrails</span>
           <span id="count-rules" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
         </button>
+        <button data-section-tab="checker" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
+          <span>07. Brand in Action Checker</span>
+          <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#FF4F1F]/15 text-[#FF4F1F]">/check</span>
+        </button>
       </nav>
 
       <!-- Live Brand Specimen Card -->
@@ -331,6 +335,138 @@
         </div>
         <div id="rulesGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
       </section>
+
+      <!-- 07. BRAND IN ACTION: AGENT API + COMPLIANCE CHECKER -->
+      <section id="section-checker" class="brand-section space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+          <div>
+            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">07 // Brand in Action</span>
+            <h2 class="font-editorial text-3xl mt-0.5">Agent Endpoints &amp; Live Output Checker</h2>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <a href="/brand.json" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg border border-[#0B0C0E]/20 bg-white hover:border-[#0B0C0E] font-mono-code text-xs text-[#0B0C0E] transition">
+              GET /brand.json ↗
+            </a>
+            <a href="/skill.md" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg border border-[#0B0C0E]/20 bg-white hover:border-[#0B0C0E] font-mono-code text-xs text-[#0B0C0E] transition">
+              GET /skill.md ↗
+            </a>
+          </div>
+        </div>
+
+        <div class="card-structural rounded-2xl p-6 space-y-5">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#0B0C0E]/10">
+            <div>
+              <h3 class="font-semibold text-base text-[#0B0C0E]">Verify Copy or HTML (`POST /check`)</h3>
+              <p class="text-xs text-[#5C6068] mt-0.5">
+                Paste agent-generated copy or HTML below. Qontext separates deterministic <strong>Measured Rules</strong> (hex tokens, font stacks, casing, banned buzzwords) from nuanced <strong>Judgement Calls</strong> (tone of voice, hedging, visual hierarchy) with concrete fixes.
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="sampleBadCopyBtn" class="px-2.5 py-1 rounded border border-rose-600/30 bg-rose-50 hover:bg-rose-100 text-rose-900 font-mono-code text-[11px] transition">
+                Load Drifted Copy
+              </button>
+              <button type="button" id="sampleBadHtmlBtn" class="px-2.5 py-1 rounded border border-amber-600/30 bg-amber-50 hover:bg-amber-100 text-amber-900 font-mono-code text-[11px] transition">
+                Load Off-Brand HTML
+              </button>
+              <button type="button" id="sampleCleanBtn" class="px-2.5 py-1 rounded border border-emerald-600/30 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-mono-code text-[11px] transition">
+                Load On-Brand Specimen
+              </button>
+            </div>
+          </div>
+
+          <form id="brandCheckForm" class="space-y-3">
+            <div>
+              <label for="checkContentInput" class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">
+                Artifact Payload (Copy or HTML)
+              </label>
+              <textarea
+                id="checkContentInput"
+                rows="5"
+                placeholder="Paste copy or HTML snippet to check against your active brand system..."
+                class="w-full px-3.5 py-2.5 text-xs font-mono-code bg-[#F7F5F0] border border-[#0B0C0E]/20 rounded-xl focus:outline-none focus:border-[#FF4F1F] leading-relaxed"
+                required
+              ></textarea>
+            </div>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <label for="checkFormatSelect" class="font-mono-code text-[11px] uppercase text-[#5C6068]">Format:</label>
+                <select id="checkFormatSelect" class="px-2.5 py-1.5 text-xs font-mono-code rounded-lg border border-[#0B0C0E]/20 bg-white">
+                  <option value="auto">Auto-Detect</option>
+                  <option value="copy">Copy / Prose</option>
+                  <option value="html">HTML / UI Component</option>
+                </select>
+              </div>
+              <button
+                id="runCheckSubmitBtn"
+                type="submit"
+                class="px-5 py-2 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-medium text-xs transition shadow-sm"
+              >
+                ⚡ Run Brand Compliance Check
+              </button>
+            </div>
+          </form>
+
+          <!-- Check Results Container -->
+          <div id="checkResultsContainer" class="hidden pt-4 border-t border-[#0B0C0E]/15 space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-[#0F1115] text-white">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span id="checkScoreBadge" class="font-mono-code text-xs uppercase px-2.5 py-0.5 rounded font-semibold bg-emerald-500 text-black">100 / 100</span>
+                  <span id="checkSourceBadge" class="font-mono-code text-[11px] uppercase px-2 py-0.5 rounded bg-white/10 text-white/80">ENGINE: HEURISTIC</span>
+                  <span id="checkHumanReviewBadge" class="hidden font-mono-code text-[11px] uppercase px-2 py-0.5 rounded bg-amber-400 text-black font-semibold">⚠ Human Taste Review Recommended</span>
+                </div>
+                <p id="checkSummaryText" class="text-xs text-gray-300 font-mono-code"></p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="applyFixedContentBtn"
+                  class="px-3.5 py-1.5 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-mono-code text-xs transition"
+                >
+                  ✦ Apply Suggested Fixes to Editor
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <!-- Measured Rules Column -->
+              <div class="p-4 rounded-xl bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <span class="font-mono-code text-[10px] uppercase tracking-wider text-rose-700 font-semibold">Deterministic Tokens &amp; Lexical</span>
+                    <h4 class="font-semibold text-sm text-[#0B0C0E]">Measured Rule Violations</h4>
+                  </div>
+                  <span id="measuredCountBadge" class="font-mono-code text-xs px-2 py-0.5 rounded bg-white border border-[#0B0C0E]/15">0</span>
+                </div>
+                <div id="measuredViolationsList" class="space-y-2.5"></div>
+              </div>
+
+              <!-- Judgement Calls Column -->
+              <div class="p-4 rounded-xl bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <span class="font-mono-code text-[10px] uppercase tracking-wider text-amber-800 font-semibold">Nuanced Voice, Cadence &amp; Coherence</span>
+                    <h4 class="font-semibold text-sm text-[#0B0C0E]">Judgement Calls</h4>
+                  </div>
+                  <span id="judgementCountBadge" class="font-mono-code text-xs px-2 py-0.5 rounded bg-white border border-[#0B0C0E]/15">0</span>
+                </div>
+                <div id="judgementViolationsList" class="space-y-2.5"></div>
+              </div>
+            </div>
+
+            <!-- Auto-Corrected Output Preview -->
+            <div class="p-4 rounded-xl bg-[#141619] text-white space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-mono-code text-[11px] uppercase tracking-wider text-emerald-400">✓ Suggested On-Brand Fix (`fixed_content`)</span>
+                <button type="button" id="copyFixedContentBtn" class="font-mono-code text-[11px] px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white transition">
+                  Copy Fixed Output
+                </button>
+              </div>
+              <pre id="checkFixedOutputPre" class="font-mono-code text-xs text-emerald-300 whitespace-pre-wrap overflow-x-auto leading-relaxed"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -397,8 +533,9 @@
         <button id="closeExportModalBtn" class="w-8 h-8 rounded-lg border border-white/20 flex items-center justify-center text-sm hover:bg-white/10">✕</button>
       </div>
 
-      <div class="flex items-center gap-2 mt-4">
-        <button data-export-tab="markdown" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-[#FF4F1F] text-white">Agent System Prompt (.md)</button>
+      <div class="flex items-center gap-2 mt-4 flex-wrap">
+        <button data-export-tab="markdown" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-[#FF4F1F] text-white">GET /skill.md (Agent Skill)</button>
+        <button data-export-tab="brand_json" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15">GET /brand.json (Structured JSON)</button>
         <button data-export-tab="css" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15">CSS Custom Properties</button>
         <button data-export-tab="mcp" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15">MCP JSON Resource</button>
       </div>
