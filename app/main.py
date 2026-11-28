@@ -27,7 +27,7 @@ STATE_FILE = STATE_DIR / "brand_state.json"
 app = FastAPI(
     title="Qontext — Brand as Software",
     description="Agent-driven brand home, onboarding, and living design system platform",
-    version="0.3.0",
+    version="0.4.0",
 )
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -42,6 +42,12 @@ class OnboardRequest(BaseModel):
     url: str = Field(..., min_length=1, description="Company website URL to inspect")
     notes: str | None = Field(default=None, description="Optional design notes or context")
     fetch_live: bool = Field(default=True, description="Whether to attempt fetching the live website HTML")
+    answers: dict[str, str] | None = Field(default=None, description="Optional answers to follow-up onboarding questions")
+
+
+class FollowUpAnswerRequest(BaseModel):
+    answers: dict[str, str] = Field(default_factory=dict, description="Follow-up answers keyed by question ID or text")
+    url: str | None = Field(default=None, description="Optional URL to re-stage proposals with follow-up answers")
 
 
 class BrandMetaUpdate(BaseModel):
@@ -115,6 +121,10 @@ def _ensure_brand_sections(state: dict[str, Any]) -> dict[str, Any]:
                 item["agent_guidance"] = _synthesize_default_guidance(sec, item, state.get("company_name", "Brand"))
             if item.get("status") not in VALID_STATUSES:
                 item["status"] = "accepted"
+    if "follow_up_questions" not in state or not isinstance(state["follow_up_questions"], list):
+        state["follow_up_questions"] = []
+    if "signal_strength" not in state:
+        state["signal_strength"] = "strong"
     return state
 
 
@@ -172,6 +182,8 @@ def _default_brand_state() -> dict[str, Any]:
             "Loaded Qontext reference brand home (logos, colours, typography, voice, examples, guardrails)",
             "Ready for direct editing, preset switching, or URL onboarding",
         ]
+        initial["follow_up_questions"] = []
+        initial["signal_strength"] = "strong"
         return _ensure_brand_sections(initial)
     return {
         "id": "default",
@@ -181,6 +193,8 @@ def _default_brand_state() -> dict[str, Any]:
         "summary": "Living brand and design system for humans and AI agents.",
         "onboarding_source": "seed",
         "agent_steps": [],
+        "follow_up_questions": [],
+        "signal_strength": "strong",
         "logos": [],
         "colors": [],
         "typography": [],
@@ -222,6 +236,91 @@ def normalize_url(raw_url: str) -> str:
     if not parsed.netloc or ("." not in parsed.netloc and parsed.hostname != "localhost"):
         raise ValueError("Please enter a valid website URL (e.g. https://stripe.com)")
     return cleaned
+
+
+def evaluate_signal_strength(signals: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    """Assess HTML signal richness and generate 2-3 proactive follow-up questions when signals are weak."""
+    fetched = bool(signals.get("fetched"))
+    hex_colors = signals.get("detected_hex_colors") or []
+    fonts = signals.get("detected_fonts") or []
+    headings = signals.get("sample_headings") or []
+    description = (signals.get("description") or "").strip()
+
+    score = 0
+    if fetched:
+        score += 1
+    if len(hex_colors) >= 2:
+        score += 1
+    if len(fonts) >= 1:
+        score += 1
+    if description or len(headings) >= 1:
+        score += 1
+
+    is_weak = score < 3
+    strength = "weak" if is_weak else "strong"
+
+    if not is_weak:
+        return strength, []
+
+    questions: list[dict[str, Any]] = []
+    if len(hex_colors) < 2:
+        questions.append(
+            {
+                "id": "palette_direction",
+                "topic": "Colour & Surface Polarity",
+                "question": "We detected limited colour tokens on the page. Should your primary surface polarity be high-contrast light editorial, deep dark mode, or warm architectural neutral—and what is your signature accent hex?",
+                "placeholder": "e.g. Warm alabaster (#F7F5F0) canvas with #FF4F1F signal accent",
+            }
+        )
+    if len(fonts) < 1:
+        questions.append(
+            {
+                "id": "typography_character",
+                "topic": "Typographic Hierarchy",
+                "question": "Which display and body font pairing best reflects your brand character (e.g. Editorial Serif + Geometric Sans, or Neo-Grotesque + Technical Monospace)?",
+                "placeholder": "e.g. Instrument Serif for headlines, Inter for UI, JetBrains Mono for specs",
+            }
+        )
+    if not description and len(headings) < 1:
+        questions.append(
+            {
+                "id": "voice_posture",
+                "topic": "Tone of Voice & Audience",
+                "question": "Who is your primary audience and what verbal posture should agents adopt (e.g. practitioner-first technical precision, calm executive authority, or bold consumer warmth)?",
+                "placeholder": "e.g. Practitioner-first engineering rigor with zero hype adjectives",
+            }
+        )
+
+    # Guarantee 2-3 follow-up questions whenever signals are weak
+    fallback_pool = [
+        {
+            "id": "voice_posture",
+            "topic": "Tone of Voice & Audience",
+            "question": "What verbal cadence and guardrails should copywriting agents enforce (e.g. sentence-case headers, zero exclamation marks, concrete metrics over buzzwords)?",
+            "placeholder": "e.g. Declarative sentences under 20 words; never use 'revolutionary' or 'magic'",
+        },
+        {
+            "id": "exemplar_focus",
+            "topic": "Canonical Brand Artifacts",
+            "question": "What is the single most important artifact agents will build for you first (e.g. developer documentation, landing page mastheads, or product changelog notes)?",
+            "placeholder": "e.g. High-contrast landing page heroes and technical release notes",
+        },
+        {
+            "id": "palette_direction",
+            "topic": "Colour & Contrast Discipline",
+            "question": "What accent budget and contrast rules should agents follow when applying your brand palette?",
+            "placeholder": "e.g. Anchor 85% in neutral surfaces; reserve accent colour for <10% focal CTAs",
+        },
+    ]
+    existing_ids = {q["id"] for q in questions}
+    for fb in fallback_pool:
+        if len(questions) >= 3:
+            break
+        if fb["id"] not in existing_ids:
+            questions.append(fb)
+            existing_ids.add(fb["id"])
+
+    return strength, questions[:3]
 
 
 def extract_signals_from_html(raw_html: str, url: str) -> dict[str, Any]:
@@ -358,7 +457,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             "usage": str(c.get("usage") or "Apply consistently across surfaces and components."),
             "agent_guidance": str(c.get("agent_guidance") or ""),
             "confidence": float(c.get("confidence", 0.92)),
-            "status": c.get("status") if c.get("status") in VALID_STATUSES else "proposed",
+            "status": "proposed",
         }
         if not item["agent_guidance"]:
             item["agent_guidance"] = _synthesize_default_guidance("colors", item, company_name)
@@ -385,7 +484,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
                 "clearspace": str(lg.get("clearspace") or "Minimum 16px clearspace on all sides."),
                 "usage": str(lg.get("usage") or f"Primary brand attribution across {company_name} properties."),
                 "agent_guidance": str(lg.get("agent_guidance") or ""),
-                "status": lg.get("status") if lg.get("status") in VALID_STATUSES else "proposed",
+                "status": "proposed",
             }
             if not item["agent_guidance"]:
                 item["agent_guidance"] = _synthesize_default_guidance("logos", item, company_name)
@@ -427,7 +526,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             "scale": str(t.get("scale") or "2.5rem / 1.15 line-height / -0.02em tracking"),
             "usage": str(t.get("usage") or "Use for structural headings and primary UI labels."),
             "agent_guidance": str(t.get("agent_guidance") or ""),
-            "status": t.get("status") if t.get("status") in VALID_STATUSES else "proposed",
+            "status": "proposed",
         }
         if not item["agent_guidance"]:
             item["agent_guidance"] = _synthesize_default_guidance("typography", item, company_name)
@@ -441,7 +540,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             "description": str(v.get("description") or "Lead with concrete outcomes and crisp terminology."),
             "example": str(v.get("example") or "Built for teams that care about precision at scale."),
             "agent_guidance": str(v.get("agent_guidance") or ""),
-            "status": v.get("status") if v.get("status") in VALID_STATUSES else "proposed",
+            "status": "proposed",
         }
         if not item["agent_guidance"]:
             item["agent_guidance"] = _synthesize_default_guidance("voice", item, company_name)
@@ -458,7 +557,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
                 "description": str(ex.get("description") or f"Canonical reference implementation for {company_name}."),
                 "snippet": str(ex.get("snippet") or f"{company_name} — Precision built for modern teams."),
                 "agent_guidance": str(ex.get("agent_guidance") or ""),
-                "status": ex.get("status") if ex.get("status") in VALID_STATUSES else "proposed",
+                "status": "proposed",
             }
             if not item["agent_guidance"]:
                 item["agent_guidance"] = _synthesize_default_guidance("examples", item, company_name)
@@ -502,11 +601,34 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
             "do": str(r.get("do") or "Follow defined token hierarchy and concise sentence-case copy."),
             "dont": str(r.get("dont") or "Never invent off-palette accents or use generic filler phrases."),
             "agent_guidance": str(r.get("agent_guidance") or ""),
-            "status": r.get("status") if r.get("status") in VALID_STATUSES else "proposed",
+            "status": "proposed",
         }
         if not item["agent_guidance"]:
             item["agent_guidance"] = _synthesize_default_guidance("rules", item, company_name)
         rules.append(item)
+
+    raw_questions = payload.get("follow_up_questions")
+    follow_up_questions: list[dict[str, Any]] = []
+    if isinstance(raw_questions, list):
+        for idx, q in enumerate(raw_questions[:3], start=1):
+            if isinstance(q, dict) and q.get("question"):
+                follow_up_questions.append(
+                    {
+                        "id": str(q.get("id") or f"q-{idx}"),
+                        "topic": str(q.get("topic") or "Brand Refinement"),
+                        "question": str(q.get("question")),
+                        "placeholder": str(q.get("placeholder") or "Share your preference..."),
+                    }
+                )
+            elif isinstance(q, str) and q.strip():
+                follow_up_questions.append(
+                    {
+                        "id": f"q-{idx}",
+                        "topic": "Brand Refinement",
+                        "question": q.strip(),
+                        "placeholder": "Share your preference...",
+                    }
+                )
 
     return {
         "id": str(payload.get("id") or host.replace(".", "-")),
@@ -522,6 +644,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
         ),
         "onboarding_source": source,
         "agent_steps": steps,
+        "follow_up_questions": follow_up_questions,
         "logos": logos,
         "colors": colors,
         "typography": typography,
@@ -529,6 +652,90 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
         "examples": examples,
         "rules": rules,
     }
+
+
+def _item_dedup_key(section: str, item: dict[str, Any]) -> str:
+    if section == "logos":
+        return f"{str(item.get('name', '')).strip().lower()}|{str(item.get('variant', '')).strip().lower()}"
+    if section == "colors":
+        return f"{str(item.get('hex', '')).strip().upper()}|{str(item.get('name', '')).strip().lower()}"
+    if section == "typography":
+        return f"{str(item.get('role', '')).strip().lower()}|{str(item.get('family', '')).strip().lower()}"
+    if section == "voice":
+        return str(item.get("pillar", "")).strip().lower()
+    if section == "examples":
+        return str(item.get("title", "")).strip().lower()
+    if section == "rules":
+        return f"{str(item.get('category', '')).strip().lower()}|{str(item.get('do', '')).strip().lower()[:50]}"
+    return str(item.get("id", ""))
+
+
+def merge_onboarding_proposal(
+    current_state: dict[str, Any],
+    proposal: dict[str, Any],
+    signal_strength: str,
+    follow_up_questions: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """
+    Stage onboarding proposals for review without overwriting accepted brand items.
+    All existing items with status == 'accepted' are preserved intact.
+    New items from proposal are staged with status == 'proposed'.
+    """
+    merged = copy.deepcopy(current_state)
+    has_existing_accepted = False
+    kept_accepted_count = 0
+    staged_proposed_count = 0
+
+    for sec in VALID_SECTIONS:
+        existing_items = merged.get(sec, [])
+        accepted_items = [copy.deepcopy(item) for item in existing_items if item.get("status") == "accepted"]
+        if accepted_items:
+            has_existing_accepted = True
+        kept_accepted_count += len(accepted_items)
+
+        seen_ids = {str(item.get("id")) for item in accepted_items}
+        seen_keys = {_item_dedup_key(sec, item) for item in accepted_items}
+
+        new_proposed: list[dict[str, Any]] = []
+        for raw_prop in proposal.get(sec, []):
+            prop_item = copy.deepcopy(raw_prop)
+            prop_item["status"] = "proposed"
+            key = _item_dedup_key(sec, prop_item)
+            if key in seen_keys:
+                continue
+            if not prop_item.get("id") or str(prop_item["id"]) in seen_ids:
+                prop_item["id"] = f"{sec[:3]}-prop-{uuid.uuid4().hex[:6]}"
+            seen_ids.add(str(prop_item["id"]))
+            seen_keys.add(key)
+            new_proposed.append(prop_item)
+
+        staged_proposed_count += len(new_proposed)
+        merged[sec] = accepted_items + new_proposed
+
+    merged["onboarding_source"] = proposal.get("onboarding_source", "heuristic")
+    merged["agent_steps"] = proposal.get("agent_steps", [])
+    merged["signal_strength"] = signal_strength
+    merged["follow_up_questions"] = follow_up_questions
+    merged["staged_proposal_meta"] = {
+        "company_name": proposal.get("company_name"),
+        "url": proposal.get("url"),
+        "tagline": proposal.get("tagline"),
+        "summary": proposal.get("summary"),
+        "source": proposal.get("onboarding_source"),
+    }
+
+    # Only update top-level brand identity if there were no accepted items yet
+    if not has_existing_accepted:
+        merged["company_name"] = proposal.get("company_name") or merged.get("company_name")
+        merged["url"] = proposal.get("url") or merged.get("url")
+        merged["tagline"] = proposal.get("tagline") or merged.get("tagline")
+        merged["summary"] = proposal.get("summary") or merged.get("summary")
+
+    counts = {
+        "kept_accepted": kept_accepted_count,
+        "staged_proposed": staged_proposed_count,
+    }
+    return merged, counts
 
 
 def call_gemini_for_onboarding(
@@ -545,7 +752,8 @@ def call_gemini_for_onboarding(
 
     prompt = (
         "You are Qontext's Brand System Architect Agent. Analyze the target company website URL and observed signals, "
-        "then propose a complete, opinionated brand & design system JSON object with explicit agent_guidance on every item.\n\n"
+        "then propose a complete, opinionated brand & design system JSON object with explicit agent_guidance on every item.\n"
+        "If the observed HTML signals are sparse or ambiguous, also include 2-3 targeted follow_up_questions to clarify aesthetic, palette, typography, or voice.\n\n"
         f"Target URL: {url}\n"
         f"Observed HTML Signals: {json.dumps(signals)}\n"
         f"Additional User Context: {notes or 'None'}\n\n"
@@ -554,6 +762,9 @@ def call_gemini_for_onboarding(
         '  "company_name": "Company Name",\n'
         '  "tagline": "One-sentence positioning statement",\n'
         '  "summary": "Concise synthesis of visual aesthetic and design language",\n'
+        '  "follow_up_questions": [\n'
+        '    {"id": "palette_direction", "topic": "Colour Polarity", "question": "Targeted question for the user?", "placeholder": "Example answer"}\n'
+        "  ],\n"
         '  "logos": [\n'
         '    {"name": "Primary Mark", "variant": "Dark on Light", "background": "#F7F5F0", "clearspace": "16px clearspace", "usage": "Where to place", "agent_guidance": "Precise instructions for AI agents rendering this logo"}\n'
         "  ],\n"
@@ -689,7 +900,13 @@ def build_heuristic_proposal(url: str, signals: dict[str, Any], notes: str | Non
     palette_idx = sum(ord(c) for c in host) % len(palettes)
     p_dark, p_dark_name, p_light, p_light_name, p_acc, p_acc_name, p_mut, p_mut_name = palettes[palette_idx]
 
-    detected_hex = signals.get("detected_hex_colors") or []
+    detected_hex = list(signals.get("detected_hex_colors") or [])
+    if notes:
+        note_hexes = [h.upper() for h in re.findall(r"#(?:[0-9a-fA-F]{6})\b", notes)]
+        for nh in note_hexes:
+            if nh not in detected_hex:
+                detected_hex.insert(0, nh)
+
     if len(detected_hex) >= 1:
         p_acc = detected_hex[0]
         p_acc_name = f"{company_name} Signature Accent"
@@ -923,6 +1140,8 @@ def load_preset_brand(preset_id: str) -> dict[str, Any]:
                 f"Loaded '{preset.get('company_name')}' brand home preset from curated seed library",
                 "All logos, colours, typography, voice pillars, examples, and agent guidance ready for editing",
             ]
+            state["follow_up_questions"] = []
+            state["signal_strength"] = "strong"
             save_brand_state(state)
             return {"brand": state}
     raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
@@ -970,6 +1189,12 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    combined_notes = req.notes or ""
+    if req.answers:
+        formatted_answers = "; ".join(f"{k}: {v}" for k, v in req.answers.items() if v and str(v).strip())
+        if formatted_answers:
+            combined_notes = f"{combined_notes} | Follow-up answers: {formatted_answers}".strip(" |")
+
     steps: list[str] = [f"Normalized target URL to {normalized_url}"]
     signals = fetch_website_signals(normalized_url, allow_network=req.fetch_live)
     if signals.get("fetched"):
@@ -980,29 +1205,88 @@ def onboard_from_url(req: OnboardRequest) -> dict[str, Any]:
     else:
         steps.append("Analyzed domain fingerprint and design heuristics")
 
-    gemini_payload = call_gemini_for_onboarding(normalized_url, signals, notes=req.notes)
+    signal_strength, heuristic_questions = evaluate_signal_strength(signals)
+
+    gemini_payload = call_gemini_for_onboarding(normalized_url, signals, notes=combined_notes or None)
     if gemini_payload:
         model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
         steps.append(
-            f"Synthesized logos, colours, typography, voice, examples & agent guidance via Gemini ({model_name})"
+            f"Synthesized candidate items via Gemini ({model_name})"
         )
         source = "gemini"
         raw_proposal = gemini_payload
     else:
         steps.append(
-            "Synthesized logos, colours, typography, voice, examples & agent guidance via Qontext Brand Heuristic Engine"
+            "Synthesized candidate items via Qontext Brand Heuristic Engine"
         )
         source = "heuristic"
-        raw_proposal = build_heuristic_proposal(normalized_url, signals, notes=req.notes)
+        raw_proposal = build_heuristic_proposal(normalized_url, signals, notes=combined_notes or None)
 
     proposal = _normalize_proposal_payload(raw_proposal, normalized_url, source, steps)
-    save_brand_state(proposal)
+
+    # Determine follow-up questions: when signals are weak, ensure 2-3 follow-up questions are surfaced
+    follow_up_questions = proposal.get("follow_up_questions") or []
+    if signal_strength == "weak" and len(follow_up_questions) < 2:
+        follow_up_questions = heuristic_questions
+
+    if signal_strength == "weak":
+        steps.append(
+            f"Site signals are weak — generated {len(follow_up_questions)} follow-up questions to refine proposal"
+        )
+
+    current_state = load_brand_state()
+    merged_state, merge_counts = merge_onboarding_proposal(
+        current_state=current_state,
+        proposal=proposal,
+        signal_strength=signal_strength,
+        follow_up_questions=follow_up_questions,
+    )
+    merged_state["agent_steps"].append(
+        f"Staged {merge_counts['staged_proposed']} proposed items for review while preserving {merge_counts['kept_accepted']} accepted brand items"
+    )
+    save_brand_state(merged_state)
+
     return {
-        "brand": proposal,
+        "brand": merged_state,
+        "proposal": proposal,
         "source": source,
         "signals": signals,
-        "steps": steps,
+        "signal_strength": signal_strength,
+        "follow_up_questions": follow_up_questions,
+        "merge_counts": merge_counts,
+        "steps": merged_state["agent_steps"],
     }
+
+
+@app.post("/api/onboard/followup")
+def submit_onboarding_followup(req: FollowUpAnswerRequest) -> dict[str, Any]:
+    state = load_brand_state()
+    staged_meta = state.get("staged_proposal_meta") or {}
+    target_url = req.url or staged_meta.get("url") or state.get("url") or "https://qontext.ai"
+
+    non_empty = {k: v.strip() for k, v in (req.answers or {}).items() if v and v.strip()}
+    if not non_empty:
+        raise HTTPException(status_code=422, detail="Please provide at least one follow-up answer")
+
+    onboard_req = OnboardRequest(
+        url=target_url,
+        notes="; ".join(f"{k}: {v}" for k, v in non_empty.items()),
+        fetch_live=False,
+        answers=non_empty,
+    )
+    result = onboard_from_url(onboard_req)
+    # Clear follow-up questions once answered and refined
+    updated_state = load_brand_state()
+    updated_state["follow_up_questions"] = []
+    updated_state["signal_strength"] = "refined"
+    updated_state["agent_steps"].append(
+        f"Applied {len(non_empty)} follow-up answers to refine proposed items while keeping accepted brand items intact"
+    )
+    save_brand_state(updated_state)
+    result["brand"] = updated_state
+    result["follow_up_questions"] = []
+    result["signal_strength"] = "refined"
+    return result
 
 
 @app.post("/api/brand/guidance/enhance")

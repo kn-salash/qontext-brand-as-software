@@ -105,6 +105,25 @@
           <div class="font-mono-code text-[10px] uppercase text-[#5C6068]">Agent Trace</div>
           <ul id="agentStepsList" class="text-[11px] text-[#0B0C0E]/80 space-y-1 font-mono-code"></ul>
         </div>
+
+        <!-- Follow-up Questions Panel (shown when site signals are weak) -->
+        <div id="followUpContainer" class="hidden mt-4 pt-3 border-t border-[#FF4F1F]/30 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#FF4F1F] font-semibold">⚡ Weak Signals — Follow-Up Questions</span>
+            <span id="signalStrengthBadge" class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">2-3 questions</span>
+          </div>
+          <p class="text-[11px] text-[#5C6068] leading-snug">Answer 2–3 quick questions so the onboarding agent can sharpen proposed tokens while keeping your accepted brand items intact.</p>
+          <form id="followUpForm" class="space-y-2.5">
+            <div id="followUpFields" class="space-y-2"></div>
+            <button
+              id="followUpSubmitBtn"
+              type="submit"
+              class="w-full py-1.5 px-3 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-white font-mono-code text-[11px] transition"
+            >
+              Refine Proposed Items →
+            </button>
+          </form>
+        </div>
       </div>
 
       <!-- Brand Home Section Directory -->

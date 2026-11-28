@@ -393,6 +393,39 @@
       stepsList.innerHTML = steps.map((s) => `<li class="flex items-start gap-1.5"><span class="text-[#FF4F1F]">›</span><span>${escapeHtml(s)}</span></li>`).join("");
     }
 
+    // Follow-up questions when site signals are weak
+    const followUpContainer = document.getElementById("followUpContainer");
+    const followUpFields = document.getElementById("followUpFields");
+    const questions = brand.follow_up_questions || [];
+    if (followUpContainer && followUpFields) {
+      if (questions.length > 0) {
+        followUpContainer.classList.remove("hidden");
+        const badge = document.getElementById("signalStrengthBadge");
+        if (badge) badge.textContent = `${questions.length} questions`;
+        followUpFields.innerHTML = questions
+          .map(
+            (q, idx) => `
+            <div class="p-2.5 rounded-lg bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-1">
+              <label class="block font-mono-code text-[10px] uppercase text-[#FF4F1F] font-semibold">
+                0${idx + 1} // ${escapeHtml(q.topic || "Clarification")}
+              </label>
+              <p class="text-[11px] text-[#0B0C0E] font-medium leading-snug">${escapeHtml(q.question)}</p>
+              <input
+                type="text"
+                name="${escapeHtml(q.id || `q_${idx}`)}"
+                placeholder="${escapeHtml(q.placeholder || "Your preference...")}"
+                class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#0B0C0E]/20 rounded focus:outline-none focus:border-[#FF4F1F]"
+              />
+            </div>
+          `
+          )
+          .join("");
+      } else {
+        followUpContainer.classList.add("hidden");
+        followUpFields.innerHTML = "";
+      }
+    }
+
     if (typeof meta.gemini_configured === "boolean") {
       const dot = document.getElementById("geminiDot");
       const txt = document.getElementById("geminiStatusText");
@@ -559,7 +592,10 @@
           showToast(data.detail || "Onboarding failed");
         } else {
           renderBrand(data.brand);
-          showToast(`Synthesized Brand Home for ${data.brand.company_name}`);
+          const mc = data.merge_counts || {};
+          showToast(
+            `Staged ${mc.staged_proposed ?? 0} proposed items (kept ${mc.kept_accepted ?? 0} accepted)`
+          );
         }
       } catch (err) {
         showToast("Network error during onboarding");
@@ -568,6 +604,44 @@
         btn.innerHTML = origText;
       }
     });
+
+    // Follow-up Questions Form
+    const followUpForm = document.getElementById("followUpForm");
+    if (followUpForm) {
+      followUpForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const formData = new FormData(followUpForm);
+        const answers = {};
+        formData.forEach((val, key) => {
+          if (String(val).trim()) {
+            answers[key] = String(val).trim();
+          }
+        });
+        const btn = document.getElementById("followUpSubmitBtn");
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Refining Proposals...";
+        try {
+          const res = await fetch("/api/onboard/followup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ answers }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            showToast(data.detail || "Please answer at least one question");
+          } else {
+            renderBrand(data.brand);
+            showToast("Refined proposed items while keeping accepted brand items");
+          }
+        } catch (err) {
+          showToast("Network error submitting follow-up answers");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      });
+    }
 
     // Meta Edit Toggle
     const metaForm = document.getElementById("metaEditForm");
