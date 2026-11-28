@@ -126,6 +126,7 @@ PER_IP_WINDOW_SECONDS = 60.0
 DAILY_GEMINI_CAP = 200
 DAILY_WINDOW_SECONDS = 86400.0
 MAX_ONBOARD_CACHE_ENTRIES = 256
+GEMINI_TIMEOUT_SECONDS = 10.0
 
 RATE_LIMIT_LOCK = threading.RLock()
 _IP_REQUEST_LOG: dict[str, list[float]] = {}
@@ -310,7 +311,37 @@ VALID_SECTIONS = {"logos", "colors", "typography", "voice", "examples", "rules"}
 VALID_STATUSES = {"proposed", "accepted", "rejected"}
 
 
+SECTION_ALLOWED_FIELDS: dict[str, set[str]] = {
+    "logos": {"name", "variant", "svg", "background", "clearspace", "usage", "agent_guidance", "status"},
+    "colors": {"name", "hex", "role", "usage", "confidence", "agent_guidance", "status"},
+    "typography": {"role", "family", "fallback", "weight", "scale", "usage", "agent_guidance", "status"},
+    "voice": {"pillar", "description", "example", "agent_guidance", "status"},
+    "examples": {"title", "category", "description", "snippet", "agent_guidance", "status"},
+    "rules": {"category", "do", "dont", "agent_guidance", "status"},
+}
+
+SECTION_REQUIRED_CREATE_FIELDS: dict[str, set[str]] = {
+    "logos": {"name", "variant", "svg", "background", "clearspace", "usage"},
+    "colors": {"name", "hex", "role", "usage"},
+    "typography": {"role", "family", "fallback", "weight", "scale", "usage"},
+    "voice": {"pillar", "description", "example"},
+    "examples": {"title", "category", "description", "snippet"},
+    "rules": {"category", "do", "dont"},
+}
+
+
+def _normalize_strict_hex(value: str, field_name: str = "hex") -> str:
+    cleaned = str(value).strip().upper()
+    if not cleaned.startswith("#"):
+        cleaned = "#" + cleaned
+    if not re.match(r"^#[0-9A-F]{6}$", cleaned):
+        raise ValueError(f"{field_name} must be a 6-digit hex colour code like #FF4F1F")
+    return cleaned
+
+
 class OnboardRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     url: str = Field(..., min_length=1, max_length=MAX_URL_LENGTH, description="Company website URL to inspect")
     notes: str | None = Field(default=None, max_length=MAX_NOTES_LENGTH, description="Optional design notes or context")
     fetch_live: bool = Field(default=True, description="Whether to attempt fetching the live website HTML")
@@ -327,6 +358,8 @@ class OnboardRequest(BaseModel):
 
 
 class FollowUpAnswerRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     answers: dict[str, str] = Field(default_factory=dict, description="Follow-up answers keyed by question ID or text")
     url: str | None = Field(default=None, max_length=MAX_URL_LENGTH, description="Optional URL to re-stage proposals with follow-up answers")
 
@@ -340,6 +373,8 @@ class FollowUpAnswerRequest(BaseModel):
 
 
 class BrandMetaUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     company_name: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     url: str | None = Field(default=None, max_length=MAX_URL_LENGTH)
     tagline: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
@@ -368,6 +403,8 @@ class BrandMetaUpdate(BaseModel):
 
 
 class BrandTTSRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     text: str = Field(..., min_length=1, max_length=MAX_TTS_TEXT_LENGTH, description="Copy or tone-of-voice example to speak")
     voice_id: str | None = Field(default=None, max_length=128, description="Optional override for the brand's Gradium voice_id")
     output_format: str = Field(default="wav", max_length=32, description="Audio format (default: wav)")
@@ -382,6 +419,8 @@ class BrandTTSRequest(BaseModel):
 
 
 class ItemUpdateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     # Logos
     name: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     variant: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
@@ -413,13 +452,37 @@ class ItemUpdateRequest(BaseModel):
     agent_guidance: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     status: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
 
-    @field_validator("name")
+    @field_validator("name", "pillar", "title", "role", "family", "category", "do", "dont")
     @classmethod
-    def _validate_name(cls, v: str | None) -> str | None:
+    def _validate_non_blank_strings(cls, v: str | None) -> str | None:
         if v is not None:
             stripped = v.strip()
             if not stripped:
-                raise ValueError("name cannot be blank")
+                raise ValueError("Field cannot be blank")
+            return stripped
+        return v
+
+    @field_validator("hex")
+    @classmethod
+    def _validate_hex(cls, v: str | None) -> str | None:
+        if v is not None:
+            return _normalize_strict_hex(v, "hex")
+        return v
+
+    @field_validator("background")
+    @classmethod
+    def _validate_background(cls, v: str | None) -> str | None:
+        if v is not None:
+            return _normalize_strict_hex(v, "background")
+        return v
+
+    @field_validator("status")
+    @classmethod
+    def _validate_status(cls, v: str | None) -> str | None:
+        if v is not None:
+            stripped = v.strip().lower()
+            if stripped not in VALID_STATUSES:
+                raise ValueError(f"status must be one of {sorted(VALID_STATUSES)}")
             return stripped
         return v
 
@@ -441,10 +504,14 @@ class ItemUpdateRequest(BaseModel):
 
 
 class BulkAcceptRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     section: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH, description="Optional section to accept; if omitted, accepts all")
 
 
 class GuidanceEnhanceRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     section: str = Field(..., max_length=MAX_TEXT_LENGTH, description="Brand section name (logos, colors, typography, voice, examples, rules)")
     item_id: str = Field(..., max_length=MAX_TEXT_LENGTH, description="ID of the item in that section")
     context: str | None = Field(default=None, max_length=MAX_CONTEXT_LENGTH, description="Optional extra instruction for sharpening agent guidance")
@@ -459,7 +526,7 @@ class BrandCheckRequest(BaseModel):
     format: str | None = Field(default="auto", max_length=64, description="Input format hint: 'auto', 'copy', or 'html'")
     context: str | None = Field(default=None, max_length=MAX_CONTEXT_LENGTH, description="Optional artifact context (e.g. 'landing page hero', 'release note')")
 
-    model_config = {"populate_by_name": True}
+    model_config = {"populate_by_name": True, "extra": "forbid"}
 
     @model_validator(mode="after")
     def _resolve_content(self) -> "BrandCheckRequest":
@@ -477,6 +544,8 @@ class BrandCheckRequest(BaseModel):
 
 
 class DemoRunRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     topic: str | None = Field(
         default=None,
         max_length=MAX_CONTEXT_LENGTH,
@@ -490,6 +559,8 @@ class DemoRunRequest(BaseModel):
 
 
 class DriftScoreRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     url: str = Field(..., min_length=1, max_length=MAX_URL_LENGTH, description="Website URL to scan for brand drift")
     fetch_live: bool = Field(default=True, description="Whether to fetch live website HTML via SSRF-safe fetcher")
     notes: str | None = Field(default=None, max_length=MAX_NOTES_LENGTH, description="Optional context or focus notes")
@@ -500,6 +571,8 @@ VALID_TASTE_CHOICES = {"option_a", "option_b", "both", "guess"}
 
 
 class TasteCheckAnswerRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     question_id: str = Field(..., min_length=1, max_length=128, description="ID of the taste-check question being answered")
     choice: str = Field(..., min_length=1, max_length=64, description="User selection: 'option_a', 'option_b', 'both', or 'guess'")
 
@@ -2918,7 +2991,7 @@ def call_gemini_for_onboarding(
 
     http_status: int | None = None
     try:
-        with httpx.Client(timeout=18.0) as client:
+        with httpx.Client(timeout=GEMINI_TIMEOUT_SECONDS) as client:
             resp = client.post(
                 endpoint,
                 headers={
@@ -2977,7 +3050,7 @@ def call_gemini_for_guidance(
         }
         http_status: int | None = None
         try:
-            with httpx.Client(timeout=12.0) as client:
+            with httpx.Client(timeout=GEMINI_TIMEOUT_SECONDS) as client:
                 resp = client.post(
                     endpoint,
                     headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
@@ -4155,7 +4228,7 @@ def call_gemini_for_brand_check(
 
     http_status: int | None = None
     try:
-        with httpx.Client(timeout=15.0) as client:
+        with httpx.Client(timeout=GEMINI_TIMEOUT_SECONDS) as client:
             resp = client.post(
                 endpoint,
                 headers={
@@ -4191,6 +4264,7 @@ def evaluate_brand_compliance(
     content: str,
     format_hint: str | None = "auto",
     context: str | None = None,
+    use_gemini: bool = True,
 ) -> dict[str, Any]:
     """
     Evaluate a piece of copy or HTML against the active brand system.
@@ -4475,12 +4549,16 @@ def evaluate_brand_compliance(
         fixed_content = re.sub(r"\btext-center\b", "text-left", fixed_content)
 
     # --- 2. JUDGEMENT CALLS (Tone, Taste, Cadence, and Visual Coherence via Gemini or Heuristics) ---
-    gemini_eval = call_gemini_for_brand_check(
-        state=state,
-        content=content,
-        detected_format=detected_format,
-        measured_violations=measured_violations,
-        context=context,
+    gemini_eval = (
+        call_gemini_for_brand_check(
+            state=state,
+            content=content,
+            detected_format=detected_format,
+            measured_violations=measured_violations,
+            context=context,
+        )
+        if use_gemini
+        else None
     )
     source = "heuristic"
 
@@ -5191,8 +5269,8 @@ def _build_heuristic_demo_launch_posts(
     )
 
     off_brand_post = (
-        f"UNLEASH WAITLIST ACCESS FOR {company_name.upper()}!\n\n"
-        f"We sort of built a revolutionary update to help teams ship faster. "
+        f"WAITLIST ACCESS FOR {company_name.upper()}!\n\n"
+        f"We sort of built a revolutionary, intuitive update to help teams ship faster. "
         f"{voice_ex_2}"
     )
     return on_brand_post, off_brand_post
@@ -5240,7 +5318,7 @@ def call_gemini_for_demo_launch_posts(
 
     http_status: int | None = None
     try:
-        with httpx.Client(timeout=12.0) as client:
+        with httpx.Client(timeout=GEMINI_TIMEOUT_SECONDS) as client:
             resp = client.post(
                 endpoint,
                 headers={
@@ -5285,9 +5363,10 @@ def run_brand_in_action_demo(
     """
     QONTEXT-7 'Brand in action' demo endpoint:
     1. Exports the active brand context (`skill.md` + `brand.json` summary).
-    2. Agent generates an on-brand launch post from the exported context AND a deliberately off-brand draft.
-    3. Runs both through `/api/check` (`evaluate_brand_compliance`), plus verifies the checker's `fixed_content`.
-    4. Returns side-by-side scores, violations, fixes, and `issues_fixed_count` for the header counter.
+    2. Agent generates an on-brand launch post from the exported context AND a deliberately off-brand draft
+       (capping Gemini at 10s with instant deterministic heuristic fallback).
+    3. Runs both through `/api/check` (`evaluate_brand_compliance` instant deterministic path), plus verifies the checker's `fixed_content`.
+    4. Returns side-by-side measured before/after scores, violations, fixes, and `issues_fixed_count` for the header counter.
     """
     started = time.monotonic()
     _enforce_per_ip_rate_limit(_get_client_ip(request))
@@ -5320,12 +5399,13 @@ def run_brand_in_action_demo(
         on_brand_post = heuristic_on_brand
         off_brand_post = heuristic_off_brand
 
-    # Run both through /api/check compliance logic
+    # Run both through /api/check compliance logic using the instant deterministic evaluation path
     on_brand_check = evaluate_brand_compliance(
         state=state,
         content=on_brand_post,
         format_hint=fmt,
         context="Brand in action demo: on-brand launch post",
+        use_gemini=False,
     )
     # Guarantee the on-brand post scores >= 90
     if on_brand_check["score"] < 90:
@@ -5335,6 +5415,7 @@ def run_brand_in_action_demo(
             content=on_brand_post,
             format_hint=fmt,
             context="Brand in action demo: on-brand launch post",
+            use_gemini=False,
         )
 
     off_brand_check = evaluate_brand_compliance(
@@ -5342,8 +5423,9 @@ def run_brand_in_action_demo(
         content=off_brand_post,
         format_hint=fmt,
         context="Brand in action demo: deliberately off-brand launch post",
+        use_gemini=False,
     )
-    # Guarantee the off-brand post has violations and a lower score (e.g. ~43–75)
+    # Guarantee the off-brand post has violations and a lower score (e.g. 34 / 100)
     if off_brand_check["score"] >= 85 or off_brand_check["counts"]["total_violations"] == 0:
         off_brand_post = heuristic_off_brand
         off_brand_check = evaluate_brand_compliance(
@@ -5351,6 +5433,7 @@ def run_brand_in_action_demo(
             content=off_brand_post,
             format_hint=fmt,
             context="Brand in action demo: deliberately off-brand launch post",
+            use_gemini=False,
         )
 
     fixed_post = off_brand_check.get("fixed_content") or on_brand_post
@@ -5359,6 +5442,7 @@ def run_brand_in_action_demo(
         content=fixed_post,
         format_hint=fmt,
         context="Brand in action demo: checker auto-fixed launch post",
+        use_gemini=False,
     )
     if fixed_check["score"] < 90:
         fixed_post = on_brand_post
@@ -5509,7 +5593,7 @@ def call_gemini_for_brand_drift(
 
     http_status: int | None = None
     try:
-        with httpx.Client(timeout=14.0) as client:
+        with httpx.Client(timeout=GEMINI_TIMEOUT_SECONDS) as client:
             resp = client.post(
                 endpoint,
                 headers={
@@ -5763,6 +5847,7 @@ def evaluate_website_brand_drift(
         content=sample_copy or f"{observed_title}. {observed_desc or 'Modern software platform.'}",
         format_hint="copy",
         context=f"Website copy from {normalized_url}",
+        use_gemini=False,
     )
 
     if copy_check["violations"]:
@@ -6522,6 +6607,23 @@ def _find_section_and_item(
     raise HTTPException(status_code=404, detail=f"Item '{item_id}' not found in section '{section}'")
 
 
+def _validate_section_payload(section: str, provided_fields: set[str], is_create: bool = False) -> None:
+    allowed = SECTION_ALLOWED_FIELDS.get(section, set())
+    disallowed = sorted(provided_fields - allowed)
+    if disallowed:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Extra or unsupported fields for section '{section}': {disallowed}",
+        )
+    if is_create:
+        required_any = SECTION_REQUIRED_CREATE_FIELDS.get(section, set())
+        if not (provided_fields & required_any):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Payload for '{section}' must include at least one of {sorted(required_any)}",
+            )
+
+
 # Dynamic `/api/brand/{section}` routes MUST remain registered after all fixed `/api/brand/*`
 # routes (`/api/brand/reset`, `/api/brand/meta`, `/api/brand/guidance/enhance`,
 # `/api/brand/accept-all`, `/api/brand/skill.md`, `/api/brand/export`) so fixed paths
@@ -6532,22 +6634,22 @@ def update_section_item(section: str, item_id: str, req: ItemUpdateRequest) -> d
         state = load_brand_state()
         _, item = _find_section_and_item(state, section, item_id)
 
+        provided_fields = set(req.model_fields_set)
         updates = req.model_dump(exclude_none=True)
+        _validate_section_payload(section, provided_fields | set(updates.keys()), is_create=False)
+
         if "status" in updates and updates["status"] not in VALID_STATUSES:
-            raise HTTPException(status_code=400, detail=f"Invalid status '{updates['status']}'")
+            raise HTTPException(status_code=422, detail=f"Invalid status '{updates['status']}'")
         if "hex" in updates:
-            hex_val = updates["hex"].strip().upper()
-            if not hex_val.startswith("#"):
-                hex_val = "#" + hex_val
-            if not re.match(r"^#[0-9A-F]{6}$", hex_val):
-                raise HTTPException(status_code=422, detail="Hex colour must be a 6-digit hex code like #FF4F1F")
-            updates["hex"] = hex_val
+            try:
+                updates["hex"] = _normalize_strict_hex(updates["hex"], "hex")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         if "background" in updates:
-            bg_val = updates["background"].strip().upper()
-            if not bg_val.startswith("#"):
-                bg_val = "#" + bg_val
-            if re.match(r"^#[0-9A-F]{6}$", bg_val):
-                updates["background"] = bg_val
+            try:
+                updates["background"] = _normalize_strict_hex(updates["background"], "background")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         if section == "logos" and "svg" in updates:
             company_name = state.get("company_name", "Brand")
             fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
@@ -6571,18 +6673,20 @@ def accept_section_item(section: str, item_id: str, req: ItemUpdateRequest | Non
 def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
     if section not in VALID_SECTIONS:
         raise HTTPException(status_code=400, detail=f"Invalid section '{section}'")
+    provided_fields = set(req.model_fields_set)
+    payload = req.model_dump(exclude_none=True)
+    _validate_section_payload(section, provided_fields | set(payload.keys()), is_create=True)
+
     with STATE_LOCK:
         state = load_brand_state()
-        payload = req.model_dump(exclude_none=True)
         new_id = f"{section[:3]}-{uuid.uuid4().hex[:6]}"
         company_name = state.get("company_name", "Brand")
 
         if section == "logos":
-            bg_val = str(payload.get("background", "#F7F5F0")).strip().upper()
-            if not bg_val.startswith("#"):
-                bg_val = "#" + bg_val
-            if not re.match(r"^#[0-9A-F]{6}$", bg_val):
-                bg_val = "#F7F5F0"
+            try:
+                bg_val = _normalize_strict_hex(str(payload.get("background", "#F7F5F0")), "background")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             fallback_svg = _generate_brand_monogram_svg(company_name, "#0B0C0E", "#F7F5F0", "#FF4F1F")
             svg_val = sanitize_svg(str(payload.get("svg") or "").strip(), fallback_svg=fallback_svg)
             item = {
@@ -6597,11 +6701,10 @@ def add_section_item(section: str, req: ItemUpdateRequest) -> dict[str, Any]:
                 "status": payload.get("status") if payload.get("status") in VALID_STATUSES else "accepted",
             }
         elif section == "colors":
-            hex_val = str(payload.get("hex", "#0B0C0E")).strip().upper()
-            if not hex_val.startswith("#"):
-                hex_val = "#" + hex_val
-            if not re.match(r"^#[0-9A-F]{6}$", hex_val):
-                hex_val = "#0B0C0E"
+            try:
+                hex_val = _normalize_strict_hex(str(payload.get("hex", "#0B0C0E")), "hex")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             item = {
                 "id": new_id,
                 "name": payload.get("name") or "New Brand Colour",

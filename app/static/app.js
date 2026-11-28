@@ -1572,7 +1572,7 @@
 
     const transitionPill = document.getElementById("demoScoreTransitionPill");
     if (transitionPill) {
-      transitionPill.textContent = `Score: ${comp.score_before ?? 59} → ${comp.score_after ?? 100}`;
+      transitionPill.textContent = `Score: ${comp.score_before ?? 34} → ${comp.score_after ?? 100}`;
     }
 
     const elapsedBadge = document.getElementById("demoElapsedBadge");
@@ -1590,7 +1590,7 @@
 
     const offScoreBadge = document.getElementById("demoOffBrandScoreBadge");
     if (offScoreBadge) {
-      offScoreBadge.textContent = `${offBrand.score ?? 59} / 100 DRIFTED`;
+      offScoreBadge.textContent = `${offBrand.score ?? 34} / 100 DRIFTED`;
       offScoreBadge.className = "proof-mark-pill-violation";
     }
 

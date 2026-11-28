@@ -3418,3 +3418,155 @@ def test_qontext_17_one_question_at_a_time_taste_check_flow_versions_and_live_pr
     assert missing_q.status_code == 404
     missing_ver = client.post("/api/brand/versions/v999-nonexistent/restore")
     assert missing_ver.status_code == 404
+
+
+def test_qontext_22_strict_hex_validation_and_forbid_extra_fields(client: TestClient) -> None:
+    """
+    Verify QONTEXT-22:
+    - POST /api/brand/colors {"hex": "not-a-hex"} returns 422 instead of 200 with #0B0C0E.
+    - POST /api/brand/rules with unknown fields (or fields from other sections, or empty body) returns 422
+      instead of creating a placeholder rule.
+    - Extra/unknown fields are rejected with 422 across POST and PATCH /api/brand/{section}.
+    """
+    initial_brand = client.get("/api/brand").json()["brand"]
+    initial_colors_count = len(initial_brand["colors"])
+    initial_rules_count = len(initial_brand["rules"])
+
+    # 1. Invalid hex codes on POST and PATCH /api/brand/colors and /api/brand/logos must return 422
+    for bad_hex in ("not-a-hex", "#12345", "#1234567", "#GGGGGG", "rgb(0,0,0)", ""):
+        res_post_col = client.post("/api/brand/colors", json={"name": "Bad Hex", "hex": bad_hex})
+        assert res_post_col.status_code == 422, f"Expected 422 for POST colors hex={bad_hex!r}, got {res_post_col.status_code}"
+
+        res_only_hex = client.post("/api/brand/colors", json={"hex": bad_hex})
+        assert res_only_hex.status_code == 422, f"Expected 422 for POST colors {{'hex': {bad_hex!r}}}"
+
+        res_patch_col = client.patch("/api/brand/colors/col-1", json={"hex": bad_hex})
+        assert res_patch_col.status_code == 422, f"Expected 422 for PATCH colors hex={bad_hex!r}"
+
+        res_post_logo = client.post("/api/brand/logos", json={"name": "Bad Bg", "background": bad_hex})
+        assert res_post_logo.status_code == 422, f"Expected 422 for POST logos background={bad_hex!r}"
+
+        res_patch_logo = client.patch("/api/brand/logos/log-1", json={"background": bad_hex})
+        assert res_patch_logo.status_code == 422, f"Expected 422 for PATCH logos background={bad_hex!r}"
+
+    # Verify no placeholder colour was added
+    assert len(client.get("/api/brand").json()["brand"]["colors"]) == initial_colors_count
+
+    # 2. Unknown or extra fields on POST /api/brand/rules (and other sections) must return 422
+    for invalid_rule_payload in (
+        {"unknown_field": "unexpected"},
+        {"rule": "Use sentence case", "extra": 123},
+        {"name": "Wrong section field", "hex": "#112233"},
+        {"do": "Valid do", "unexpected_extra": "forbid me"},
+        {},
+    ):
+        res_rule = client.post("/api/brand/rules", json=invalid_rule_payload)
+        assert res_rule.status_code == 422, (
+            f"Expected 422 for POST /api/brand/rules {invalid_rule_payload}, got {res_rule.status_code}: {res_rule.text}"
+        )
+
+    # Verify no placeholder rule was created
+    assert len(client.get("/api/brand").json()["brand"]["rules"]) == initial_rules_count
+
+    # 3. Cross-section or unknown fields on PATCH /api/brand/{section}/{id} and other endpoints return 422
+    assert client.patch("/api/brand/rules/rul-1", json={"unknown_key": "value"}).status_code == 422
+    assert client.patch("/api/brand/rules/rul-1", json={"hex": "#112233"}).status_code == 422
+    assert client.patch("/api/brand/colors/col-1", json={"do": "Wrong section field"}).status_code == 422
+    assert client.post("/api/brand/colors", json={"unknown": "field"}).status_code == 422
+    assert client.post("/api/brand/colors", json={}).status_code == 422
+    assert client.put("/api/brand/meta", json={"company_name": "Qontext", "extra_field": "nope"}).status_code == 422
+
+
+def test_qontext_22_launch_post_demo_fast_10s_gemini_cap_and_measured_34_to_100(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """
+    Verify QONTEXT-22:
+    - Gemini timeout is capped at 10.0s (GEMINI_TIMEOUT_SECONDS == 10.0).
+    - POST /api/demo/launch-post makes at most 1 Gemini network call (for drafting posts)
+      and runs compliance checks through the instant heuristic path (0 extra Gemini calls),
+      returning the measured 34 -> 100 before/after score transition.
+    - All state writes remain strictly inside tmp_path (never touching live app/state/).
+    """
+    assert main_module.GEMINI_TIMEOUT_SECONDS == 10.0
+    assert main_module.STATE_DIR == tmp_path
+    assert main_module.STATE_FILE == tmp_path / "brand_state.json"
+
+    # 1. Heuristic path is instant and shows the measured 34 -> 100 score transition
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    resp_heur = client.post("/api/demo/launch-post", json={"format": "copy"})
+    assert resp_heur.status_code == 200
+    heur_data = resp_heur.json()
+    assert heur_data["source"] == "heuristic"
+    assert heur_data["elapsed_ms"] < 500
+    assert heur_data["off_brand"]["score"] == 34
+    assert heur_data["on_brand"]["score"] == 100
+    assert heur_data["comparison"]["score_before"] == 34
+    assert heur_data["comparison"]["score_after"] == 100
+    assert heur_data["comparison"]["score_transition"] == "34 → 100"
+
+    # 2. With GEMINI_API_KEY set, POST /api/demo/launch-post caps timeout at 10s and calls Gemini ONLY ONCE
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fast-demo-key")
+    gemini_call_count = 0
+    observed_timeouts: list[Any] = []
+
+    orig_client_init = main_module.httpx.Client.__init__
+
+    def tracking_client_init(self: Any, *args: Any, **kwargs: Any) -> None:
+        if "timeout" in kwargs:
+            observed_timeouts.append(kwargs["timeout"])
+        orig_client_init(self, *args, **kwargs)
+
+    class DummyFastDemoGeminiResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "on_brand_post": (
+                                                "Qontext 2.0 is live with verified MCP brand tokens.\n\n"
+                                                "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass."
+                                            ),
+                                            "off_brand_post": (
+                                                "WAITLIST ACCESS FOR QONTEXT!\n\n"
+                                                "We sort of built a revolutionary, intuitive update to help teams ship faster."
+                                            ),
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    orig_post = main_module.httpx.Client.post
+
+    def counting_gemini_post(self: Any, url: str, **kwargs: Any) -> Any:
+        nonlocal gemini_call_count
+        if "generativelanguage.googleapis.com" in str(url):
+            gemini_call_count += 1
+            return DummyFastDemoGeminiResp()
+        return orig_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "__init__", tracking_client_init)
+    monkeypatch.setattr(main_module.httpx.Client, "post", counting_gemini_post)
+
+    resp_gem = client.post("/api/demo/launch-post", json={"format": "copy"})
+    assert resp_gem.status_code == 200
+    gem_data = resp_gem.json()
+    assert gem_data["source"] == "gemini"
+    assert gemini_call_count == 1, f"Expected exactly 1 Gemini call in launch-post demo, got {gemini_call_count}"
+    assert all(t <= 10.0 for t in observed_timeouts if isinstance(t, (int, float)))
+    assert gem_data["comparison"]["score_before"] == 34
+    assert gem_data["comparison"]["score_after"] == 100
+    assert gem_data["comparison"]["score_transition"] == "34 → 100"
