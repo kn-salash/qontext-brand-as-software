@@ -1839,3 +1839,93 @@ def test_qontext_19_gradium_sdk_client_mocked_stt_and_tts(
     assert len(sdk_tts_calls) == 1
     assert sdk_tts_calls[0]["text"] == data["reply_text"]
     assert data["audio"] == base64.b64encode(fake_sdk_wav).decode("ascii")
+
+
+def test_qontext_20_print_proofing_booth_design_spec(client: TestClient) -> None:
+    """
+    Verify QONTEXT-20 Print Proofing Booth Design Spec:
+    - Palette custom properties defined once on :root (#e4e4e3, #ffffff, #000000, #444444, #c4c4c2,
+      #c4006a, #ec008c, #00678a, #00aeef, #ffd900, #006b39) and used exclusively across CSS & HTML.
+    - Archivo loaded from Google Fonts with display=swap and system fallbacks.
+    - Display headings: font-stretch 125%, weight 850, letter-spacing -0.025em, line-height 0.94.
+    - Section headings: stretch 118%, weight 750, line-height 1.1. Body line-height 1.5.
+    - Fluid root size with clamp, 2px radius (0.125rem), 2px solid ink borders, 44px (2.75rem) min control height,
+      3px focus ring (0.1875rem), prefers-reduced-motion, and no horizontal overflow at 390px phone width.
+    """
+    import re
+
+    css_resp = client.get("/static/styles.css")
+    assert css_resp.status_code == 200
+    css = css_resp.text
+
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    html_text = html_resp.text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    js_text = js_resp.text
+
+    # 1. Verify :root defines the exact print proofing booth palette in one place
+    root_match = re.search(r":root\s*\{([^}]+)\}", css)
+    assert root_match, "Expected :root block in styles.css"
+    root_block = root_match.group(1).lower()
+
+    expected_tokens = {
+        "--booth": "#e4e4e3",
+        "--sheet": "#ffffff",
+        "--ink": "#000000",
+        "--graphite": "#444444",
+        "--hair": "#c4c4c2",
+        "--magenta": "#c4006a",
+        "--magenta-bright": "#ec008c",
+        "--cyan": "#00678a",
+        "--cyan-bright": "#00aeef",
+        "--yellow": "#ffd900",
+        "--pass": "#006b39",
+    }
+    for token_name, hex_val in expected_tokens.items():
+        assert token_name in root_block, f"Missing token {token_name} in :root"
+        assert hex_val in root_block, f"Missing hex {hex_val} for {token_name} in :root"
+
+    # 2. Verify NO raw hex colors or rgb/hsl exist outside :root in styles.css
+    css_without_root = css[: root_match.start()] + css[root_match.end() :]
+    raw_hex_outside_root = re.findall(r"#[0-9a-fA-F]{3,8}\b", css_without_root)
+    assert raw_hex_outside_root == [], f"Found raw hex colors outside :root: {raw_hex_outside_root}"
+    assert "rgb(" not in css_without_root.lower()
+    assert "rgba(" not in css_without_root.lower()
+
+    # Verify index.html uses only the design tokens (no legacy hex classes)
+    raw_hex_in_html = re.findall(r"#[0-9a-fA-F]{3,8}\b", html_text)
+    assert raw_hex_in_html == [], f"Found raw hex colors in index.html: {raw_hex_in_html}"
+
+    # 3. Verify Google Fonts Archivo with display=swap and system fallbacks
+    assert "fonts.googleapis.com" in html_text
+    assert "Archivo" in html_text
+    assert "display=swap" in html_text
+    assert "'Archivo'" in css
+    assert "system-ui" in css
+
+    # 4. Verify Typography spec (Display 125% / 850 / -0.025em / 0.94, Section 118% / 750 / 1.1, Body 1.5)
+    assert "font-stretch: 125%" in css
+    assert "font-weight: 850" in css
+    assert "letter-spacing: -0.025em" in css
+    assert "line-height: 0.94" in css
+    assert "font-stretch: 118%" in css
+    assert "font-weight: 750" in css
+    assert "line-height: 1.1" in css
+    assert "line-height: 1.5" in css
+
+    # 5. Verify Fluid root size (clamp), 2px radius (0.125rem), 2px solid ink borders, 44px (2.75rem) controls,
+    #    3px focus ring (0.1875rem), prefers-reduced-motion, and mobile 16px (1rem) gutters without horizontal scroll
+    assert "clamp(" in css
+    assert "0.125rem" in css  # 2px radius and 2px border
+    assert "2.75rem" in css   # 44px min button/control height
+    assert "0.1875rem solid var(--action-color)" in css  # 3px focus ring
+    assert "prefers-reduced-motion: reduce" in css
+    assert "overflow-x: hidden" in css
+
+    # 6. Verify Proof Marks in app.js (magenta violation marks, pass green, yellow highlighter on offending text)
+    assert "proof-mark-violation" in js_text
+    assert "proof-mark-pass" in js_text
+    assert "proof-highlighter" in js_text

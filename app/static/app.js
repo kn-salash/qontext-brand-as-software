@@ -1,6 +1,7 @@
 (() => {
   let currentBrand = null;
   let exportPayload = null;
+  let latestCheckResult = null;
   let activeExportTab = "markdown";
   let showProposedOnly = false;
   let modalState = {
@@ -13,24 +14,24 @@
     logos: [
       { name: "name", label: "Logo / Mark Title", type: "text", placeholder: "Primary Geometric Glyph", required: true },
       { name: "variant", label: "Lockup Variant", type: "text", placeholder: "Primary Mark (Dark on Light)", required: true },
-      { name: "background", label: "Recommended Surface Hex", type: "text", placeholder: "#F7F5F0", required: true },
+      { name: "background", label: "Recommended Surface Hex", type: "text", placeholder: "#FFFFFF", required: true },
       { name: "clearspace", label: "Clearspace & Minimum Size Rule", type: "text", placeholder: "Minimum 16px clearspace; min height 24px", required: true },
       { name: "usage", label: "Placement & Surface Usage", type: "textarea", placeholder: "Primary navigation header and light editorial mastheads." },
       { name: "svg", label: "Inline SVG Markup (optional)", type: "textarea", placeholder: "<svg viewBox=\"0 0 64 64\">...</svg>" },
     ],
     colors: [
-      { name: "name", label: "Swatch Name", type: "text", placeholder: "Signal Vermilion", required: true },
-      { name: "hex", label: "Hex Code (#RRGGBB)", type: "text", placeholder: "#FF4F1F", required: true },
+      { name: "name", label: "Swatch Name", type: "text", placeholder: "Process Cyan", required: true },
+      { name: "hex", label: "Hex Code (#RRGGBB)", type: "text", placeholder: "#00678A", required: true },
       { name: "role", label: "Functional Role", type: "text", placeholder: "Brand Accent / Interactive Trigger", required: true },
       { name: "usage", label: "Design System Usage", type: "textarea", placeholder: "Use sparingly (<8% viewport) for primary CTAs." },
     ],
     typography: [
       { name: "role", label: "Typographic Role", type: "text", placeholder: "Display & Headlines", required: true },
-      { name: "family", label: "Font Family", type: "text", placeholder: "Instrument Serif", required: true },
-      { name: "fallback", label: "CSS Fallback Stack", type: "text", placeholder: "Georgia, serif", required: true },
-      { name: "weight", label: "Approved Weights", type: "text", placeholder: "400 / 600", required: true },
-      { name: "scale", label: "Size / Line-Height / Tracking Scale", type: "text", placeholder: "3.25rem / 1.06 line-height / -0.025em tracking", required: true },
-      { name: "usage", label: "Application Context", type: "textarea", placeholder: "Hero statements and editorial section headers." },
+      { name: "family", label: "Font Family", type: "text", placeholder: "Archivo", required: true },
+      { name: "fallback", label: "CSS Fallback Stack", type: "text", placeholder: "system-ui, -apple-system, sans-serif", required: true },
+      { name: "weight", label: "Approved Weights", type: "text", placeholder: "750 / 850", required: true },
+      { name: "scale", label: "Size / Line-Height / Tracking Scale", type: "text", placeholder: "3.25rem / 0.94 line-height / -0.025em tracking", required: true },
+      { name: "usage", label: "Application Context", type: "textarea", placeholder: "Hero statements and proof sheet headers." },
     ],
     voice: [
       { name: "pillar", label: "Voice Pillar Title", type: "text", placeholder: "Architectural Clarity", required: true },
@@ -40,12 +41,12 @@
     examples: [
       { name: "title", label: "Exemplar Title", type: "text", placeholder: "Hero Section — Landing Page Masthead", required: true },
       { name: "category", label: "Artifact Category", type: "text", placeholder: "Landing Page UI / Editorial Copy", required: true },
-      { name: "description", label: "Why This Exemplifies the Brand", type: "textarea", placeholder: "Combines serif headline, monospace badge, and Warm Alabaster surface.", required: true },
+      { name: "description", label: "Why This Exemplifies the Brand", type: "textarea", placeholder: "Combines display headline, monospace badge, and high-contrast proof sheet surface.", required: true },
       { name: "snippet", label: "Reference HTML or Copy Snippet", type: "textarea", placeholder: "<section>...</section>", required: true },
     ],
     rules: [
       { name: "category", label: "Guardrail Domain", type: "text", placeholder: "Typography / Colour / Voice / Layout", required: true },
-      { name: "do", label: "DO (Mandatory Pattern)", type: "textarea", placeholder: "Pair high-contrast editorial serif headlines with monospace specs.", required: true },
+      { name: "do", label: "DO (Mandatory Pattern)", type: "textarea", placeholder: "Pair high-contrast display headlines with monospace specs.", required: true },
       { name: "dont", label: "DON'T (Strictly Prohibited)", type: "textarea", placeholder: "Never set headlines in ALL CAPS or use neon gradients.", required: true },
     ],
   };
@@ -70,7 +71,7 @@
   }
 
   const DEFAULT_LOGO_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><rect x="8" y="8" width="48" height="48" rx="12" fill="#0B0C0E"/><circle cx="32" cy="32" r="12" stroke="#FF4F1F" stroke-width="4"/></svg>';
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><rect x="8" y="8" width="48" height="48" rx="2" fill="#000000"/><circle cx="32" cy="32" r="12" stroke="#00AEEF" stroke-width="4"/></svg>';
 
   function svgToDataUri(rawSvg) {
     let svg = String(rawSvg || "").trim();
@@ -90,7 +91,7 @@
         : st === "rejected"
         ? "status-badge-rejected"
         : "status-badge-proposed";
-    return `<span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded-full font-medium ${cls}">${escapeHtml(st)}</span>`;
+    return `<span class="status-badge ${cls}">${escapeHtml(st)}</span>`;
   }
 
   function filterVisibleItems(items) {
@@ -101,25 +102,26 @@
   function actionFooterHtml(section, item) {
     const isAccepted = item.status === "accepted";
     const acceptLabel = isAccepted ? "✓ Accepted" : "✓ Accept";
-    const acceptCls = isAccepted
-      ? "border-emerald-700/40 bg-emerald-700 text-white"
-      : "border-emerald-600/30 bg-emerald-50 hover:bg-emerald-100 text-emerald-900";
+    const acceptCls = isAccepted ? "btn-pass" : "btn-proof";
     return `
-      <div class="mt-4 pt-3 border-t border-[#0B0C0E]/10 flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5">
+      <div class="mt-4 pt-3 flex items-center justify-between gap-2 flex-wrap" style="border-top: var(--border-hair);">
+        <div class="flex items-center gap-1.5 flex-wrap">
           <button
+            type="button"
             data-status-toggle="${section}:${item.id}:accepted"
-            class="px-2 py-1 rounded text-[11px] font-mono-code border ${acceptCls} transition"
+            class="${acceptCls} text-xs font-mono-code"
             title="Accept into active agent system"
           >${acceptLabel}</button>
           <button
+            type="button"
             data-edit-item="${section}:${item.id}"
-            class="px-2.5 py-1 rounded text-[11px] font-mono-code border border-[#0B0C0E]/20 hover:border-[#0B0C0E] bg-[#F7F5F0] text-[#0B0C0E] transition"
+            class="btn-proof text-xs font-mono-code"
           >✎ Edit + Guidance</button>
         </div>
         <button
+          type="button"
           data-delete-item="${section}:${item.id}"
-          class="px-2 py-1 rounded text-[11px] font-mono-code text-rose-700 hover:bg-rose-50 transition"
+          class="btn-magenta text-xs font-mono-code"
           title="Delete item"
         >✕</button>
       </div>
@@ -128,16 +130,17 @@
 
   function agentGuidanceBlockHtml(section, item) {
     return `
-      <div class="agent-guidance-box rounded-lg p-3 mt-3">
-        <div class="flex items-center justify-between mb-1">
-          <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#FF4F1F] font-semibold">⚡ Guidance for Agents</span>
+      <div class="agent-guidance-box">
+        <div class="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+          <span class="font-mono-code text-xs uppercase font-bold" style="color: var(--yellow);">⚡ Guidance for Agents</span>
           <button
+            type="button"
             data-enhance-guidance="${section}:${item.id}"
-            class="font-mono-code text-[10px] text-amber-300 hover:underline"
+            class="btn-yellow text-xs font-mono-code"
             title="Synthesize sharper agent rules"
           >✦ Sharpen</button>
         </div>
-        <p class="text-xs text-gray-200 leading-relaxed font-mono-code">${escapeHtml(item.agent_guidance || "Follow brand token specs.")}</p>
+        <p class="text-xs font-mono-code">${escapeHtml(item.agent_guidance || "Follow brand token specs.")}</p>
       </div>
     `;
   }
@@ -147,13 +150,13 @@
     if (!container) return;
     container.innerHTML = logos
       .map((item) => {
-        const bg = item.background || "#F7F5F0";
+        const bg = item.background || "var(--sheet)";
         const dataUri = svgToDataUri(item.svg);
         return `
-          <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
+          <article class="proof-sheet flex flex-col justify-between">
             <div>
               <div
-                class="logo-preview-frame h-32 rounded-lg border border-[#0B0C0E]/15 flex items-center justify-center mb-4 relative overflow-hidden"
+                class="logo-preview-frame"
                 style="background-color: ${escapeHtml(bg)};"
               >
                 <img
@@ -161,17 +164,17 @@
                   alt="${escapeHtml(item.name || "Brand Logo")}"
                   class="logo-preview-img"
                 />
-                <span class="absolute bottom-2 right-2 font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-white">${escapeHtml(bg)}</span>
+                <span class="absolute bottom-2 right-2 status-badge" style="background: var(--ink); color: var(--sheet);">${escapeHtml(bg)}</span>
               </div>
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <span class="font-mono-code text-[10px] uppercase text-[#5C6068]">${escapeHtml(item.variant)}</span>
-                  <h3 class="font-semibold text-base text-[#0B0C0E]">${escapeHtml(item.name)}</h3>
+                  <span class="proof-meta-kicker">${escapeHtml(item.variant)}</span>
+                  <h3 class="type-section text-base mt-0.5">${escapeHtml(item.name)}</h3>
                 </div>
                 ${statusBadgeHtml(item.status)}
               </div>
-              <p class="text-xs text-[#5C6068] mt-2">${escapeHtml(item.usage)}</p>
-              <div class="mt-2 px-2.5 py-1.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/10 font-mono-code text-[11px] text-[#0B0C0E]">
+              <p class="text-xs mt-2" style="color: var(--graphite);">${escapeHtml(item.usage)}</p>
+              <div class="mt-2 p-2 font-mono-code text-xs" style="background: var(--booth); border: var(--border-hair);">
                 Clearspace: ${escapeHtml(item.clearspace)}
               </div>
               ${agentGuidanceBlockHtml("logos", item)}
@@ -189,23 +192,24 @@
     container.innerHTML = colors
       .map((item) => {
         return `
-          <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
+          <article class="proof-sheet flex flex-col justify-between">
             <div>
-              <div class="h-24 rounded-lg border border-[#0B0C0E]/15 mb-4 flex items-end justify-between p-3" style="background-color: ${escapeHtml(item.hex)};">
-                <span class="font-mono-code text-xs px-2 py-0.5 rounded bg-black/75 text-white">${escapeHtml(item.hex)}</span>
+              <div class="swatch-chip-block mb-3" style="background-color: ${escapeHtml(item.hex)};">
+                <span class="status-badge" style="background: var(--ink); color: var(--sheet);">${escapeHtml(item.hex)}</span>
                 <button
+                  type="button"
                   data-copy-text="${escapeHtml(item.hex)}"
-                  class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-white/90 text-[#0B0C0E] hover:bg-white transition"
+                  class="btn-proof font-mono-code text-xs"
                 >Copy Hex</button>
               </div>
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <span class="font-mono-code text-[10px] uppercase text-[#5C6068]">${escapeHtml(item.role)}</span>
-                  <h3 class="font-semibold text-base text-[#0B0C0E]">${escapeHtml(item.name)}</h3>
+                  <span class="proof-meta-kicker">${escapeHtml(item.role)}</span>
+                  <h3 class="type-section text-base mt-0.5">${escapeHtml(item.name)}</h3>
                 </div>
                 ${statusBadgeHtml(item.status)}
               </div>
-              <p class="text-xs text-[#5C6068] mt-2">${escapeHtml(item.usage)}</p>
+              <p class="text-xs mt-2" style="color: var(--graphite);">${escapeHtml(item.usage)}</p>
               ${agentGuidanceBlockHtml("colors", item)}
             </div>
             ${actionFooterHtml("colors", item)}
@@ -221,28 +225,28 @@
     container.innerHTML = typography
       .map((item) => {
         return `
-          <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
+          <article class="proof-sheet flex flex-col justify-between">
             <div>
               <div class="flex items-start justify-between gap-2 mb-3">
                 <div>
-                  <span class="font-mono-code text-[10px] uppercase text-[#FF4F1F]">${escapeHtml(item.role)}</span>
-                  <h3 class="font-semibold text-lg text-[#0B0C0E]">${escapeHtml(item.family)}</h3>
+                  <span class="proof-meta-kicker proof-meta-kicker--cyan">${escapeHtml(item.role)}</span>
+                  <h3 class="type-section text-lg mt-0.5">${escapeHtml(item.family)}</h3>
                 </div>
                 ${statusBadgeHtml(item.status)}
               </div>
 
-              <div class="p-4 rounded-lg bg-[#F7F5F0] border border-[#0B0C0E]/10 mb-3">
-                <p class="text-xl text-[#0B0C0E] truncate" style="font-family: '${escapeHtml(item.family)}', ${escapeHtml(item.fallback)};">
+              <div class="p-3.5 mb-3" style="background: var(--booth); border: var(--border-control);">
+                <p class="text-xl font-bold" style="font-family: '${escapeHtml(item.family)}', ${escapeHtml(item.fallback)};">
                   Taste codified for every agent you run.
                 </p>
-                <div class="mt-2 flex flex-wrap gap-2 font-mono-code text-[11px] text-[#5C6068]">
+                <div class="mt-2 flex flex-wrap gap-2 font-mono-code text-xs" style="color: var(--graphite);">
                   <span>Weight: ${escapeHtml(item.weight)}</span>
                   <span>•</span>
                   <span>Scale: ${escapeHtml(item.scale)}</span>
                 </div>
               </div>
 
-              <p class="text-xs text-[#5C6068]">${escapeHtml(item.usage)}</p>
+              <p class="text-xs" style="color: var(--graphite);">${escapeHtml(item.usage)}</p>
               ${agentGuidanceBlockHtml("typography", item)}
             </div>
             ${actionFooterHtml("typography", item)}
@@ -258,25 +262,25 @@
     container.innerHTML = voice
       .map((item) => {
         return `
-          <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
+          <article class="proof-sheet flex flex-col justify-between">
             <div>
-              <div class="flex items-start justify-between gap-2 mb-2">
+              <div class="flex items-start justify-between gap-2 mb-2 flex-wrap">
                 <div>
-                  <span class="font-mono-code text-[10px] uppercase text-[#FF4F1F]">Voice Pillar</span>
-                  <h3 class="font-editorial text-2xl text-[#0B0C0E]">${escapeHtml(item.pillar)}</h3>
+                  <span class="proof-meta-kicker proof-meta-kicker--magenta">Voice Pillar</span>
+                  <h3 class="type-section text-xl mt-0.5">${escapeHtml(item.pillar)}</h3>
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     data-speak-text="${escapeHtml(item.example)}"
-                    class="px-2 py-0.5 rounded text-[11px] font-mono-code bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] transition"
+                    class="btn-ink text-xs font-mono-code"
                     title="Hear this tone-of-voice example with the brand's Gradium voice"
                   >🔊 Hear it</button>
                   ${statusBadgeHtml(item.status)}
                 </div>
               </div>
-              <p class="text-xs text-[#5C6068] leading-relaxed">${escapeHtml(item.description)}</p>
-              <blockquote class="mt-3 p-3 rounded-lg bg-[#F7F5F0] border-l-2 border-[#0B0C0E] text-xs italic text-[#0B0C0E]">
+              <p class="text-xs" style="color: var(--graphite);">${escapeHtml(item.description)}</p>
+              <blockquote class="mt-3 p-3 text-xs italic" style="background: var(--booth); border-left: 0.25rem solid var(--ink);">
                 “${escapeHtml(item.example)}”
               </blockquote>
               ${agentGuidanceBlockHtml("voice", item)}
@@ -294,25 +298,25 @@
     container.innerHTML = examples
       .map((item) => {
         return `
-          <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
+          <article class="proof-sheet flex flex-col justify-between">
             <div>
-              <div class="flex items-start justify-between gap-2 mb-2">
+              <div class="flex items-start justify-between gap-2 mb-2 flex-wrap">
                 <div>
-                  <span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded bg-[#F7F5F0] text-[#0B0C0E] border border-[#0B0C0E]/15">${escapeHtml(item.category)}</span>
-                  <h3 class="font-semibold text-base text-[#0B0C0E] mt-1.5">${escapeHtml(item.title)}</h3>
+                  <span class="status-badge" style="background: var(--booth); color: var(--ink); border: 0.0625rem solid var(--ink);">${escapeHtml(item.category)}</span>
+                  <h3 class="type-section text-base mt-1.5">${escapeHtml(item.title)}</h3>
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     data-speak-text="${escapeHtml(item.snippet)}"
-                    class="px-2 py-0.5 rounded text-[11px] font-mono-code bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] transition"
+                    class="btn-ink text-xs font-mono-code"
                     title="Hear this copy example with the brand's Gradium voice"
                   >🔊 Hear it</button>
                   ${statusBadgeHtml(item.status)}
                 </div>
               </div>
-              <p class="text-xs text-[#5C6068] mb-3">${escapeHtml(item.description)}</p>
-              <pre class="p-3 rounded-lg bg-[#141619] text-emerald-300 font-mono-code text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">${escapeHtml(item.snippet)}</pre>
+              <p class="text-xs mb-3" style="color: var(--graphite);">${escapeHtml(item.description)}</p>
+              <pre>${escapeHtml(item.snippet)}</pre>
               ${agentGuidanceBlockHtml("examples", item)}
             </div>
             ${actionFooterHtml("examples", item)}
@@ -328,20 +332,20 @@
     container.innerHTML = rules
       .map((item) => {
         return `
-          <article class="card-structural rounded-xl p-5 flex flex-col justify-between">
+          <article class="proof-sheet flex flex-col justify-between">
             <div>
               <div class="flex items-start justify-between gap-2 mb-3">
-                <span class="font-mono-code text-xs uppercase font-semibold px-2.5 py-0.5 rounded bg-[#0B0C0E] text-white">${escapeHtml(item.category)}</span>
+                <span class="status-badge" style="background: var(--ink); color: var(--sheet);">${escapeHtml(item.category)}</span>
                 ${statusBadgeHtml(item.status)}
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div class="p-3 rounded-lg bg-emerald-50/80 border border-emerald-600/20">
-                  <span class="font-mono-code text-[10px] uppercase font-bold text-emerald-800">✓ DO</span>
-                  <p class="text-xs text-emerald-950 mt-1 leading-relaxed">${escapeHtml(item.do)}</p>
+                <div class="proof-mark-pass">
+                  <span class="proof-mark-pill-pass">✓ DO</span>
+                  <p class="text-xs mt-1.5">${escapeHtml(item.do)}</p>
                 </div>
-                <div class="p-3 rounded-lg bg-rose-50/80 border border-rose-600/20">
-                  <span class="font-mono-code text-[10px] uppercase font-bold text-rose-800">✕ DON'T</span>
-                  <p class="text-xs text-rose-950 mt-1 leading-relaxed">${escapeHtml(item.dont)}</p>
+                <div class="proof-mark-violation">
+                  <span class="proof-mark-pill-violation">✕ DON'T</span>
+                  <p class="text-xs mt-1.5">${escapeHtml(item.dont)}</p>
                 </div>
               </div>
               ${agentGuidanceBlockHtml("rules", item)}
@@ -358,10 +362,10 @@
     if (!container || !brand) return;
 
     const colors = brand.colors || [];
-    const darkHex = (colors[0] && colors[0].hex) || "#0B0C0E";
-    const lightHex = (colors[1] && colors[1].hex) || "#F7F5F0";
-    const accentHex = (colors[2] && colors[2].hex) || "#FF4F1F";
-    const headFont = (brand.typography && brand.typography[0] && brand.typography[0].family) || "Instrument Serif";
+    const darkHex = (colors[0] && colors[0].hex) || "var(--ink)";
+    const lightHex = (colors[1] && colors[1].hex) || "var(--sheet)";
+    const accentHex = (colors[2] && colors[2].hex) || "var(--cyan)";
+    const headFont = (brand.typography && brand.typography[0] && brand.typography[0].family) || "Archivo";
     const voiceSample = (brand.voice && brand.voice[0] && brand.voice[0].example) || brand.tagline;
     const logoSvg = (brand.logos && brand.logos[0] && brand.logos[0].svg) || "";
     const logoDataUri = svgToDataUri(logoSvg);
@@ -371,20 +375,20 @@
 
     container.innerHTML = `
       <div class="space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="w-8 h-8 flex items-center justify-center overflow-hidden rounded">
+        <div class="flex items-center justify-between gap-2">
+          <div class="w-8 h-8 flex items-center justify-center overflow-hidden" style="border: 0.0625rem solid var(--ink);">
             <img src='${escapeHtml(logoDataUri)}' alt="${escapeHtml(brand.company_name || "Brand")}" class="w-full h-full object-contain" />
           </div>
-          <span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded" style="background:${darkHex};color:${lightHex}">
+          <span class="font-mono-code text-xs uppercase px-2 py-0.5 font-bold" style="background:${escapeHtml(darkHex)};color:${escapeHtml(lightHex)}">
             ${escapeHtml(brand.company_name)}
           </span>
         </div>
-        <h4 class="text-xl leading-snug" style="font-family:'${escapeHtml(headFont)}', Georgia, serif;">
+        <h4 class="text-lg font-bold" style="font-family:'${escapeHtml(headFont)}', sans-serif;">
           ${escapeHtml(brand.tagline)}
         </h4>
-        <p class="text-xs opacity-80 leading-relaxed">${escapeHtml(voiceSample)}</p>
-        <div class="pt-2 flex items-center justify-between">
-          <span class="inline-block px-3 py-1.5 rounded text-xs font-medium text-white" style="background:${accentHex}">
+        <p class="text-xs">${escapeHtml(voiceSample)}</p>
+        <div class="pt-2 flex items-center justify-between gap-2 flex-wrap">
+          <span class="inline-block px-3 py-1.5 text-xs font-bold" style="background:${escapeHtml(accentHex)}; color: var(--sheet); border: 0.0625rem solid var(--ink);">
             Primary Agent Trigger
           </span>
           <div class="flex items-center gap-1">
@@ -392,7 +396,7 @@
               .slice(0, 4)
               .map(
                 (c) =>
-                  `<span class="w-4 h-4 rounded-full border border-black/20" style="background:${escapeHtml(c.hex)}" title="${escapeHtml(c.name)}"></span>`
+                  `<span class="w-4 h-4 inline-block" style="background:${escapeHtml(c.hex)}; border: 0.0625rem solid var(--ink);" title="${escapeHtml(c.name)}"></span>`
               )
               .join("")}
           </div>
@@ -474,7 +478,12 @@
     const stepsList = document.getElementById("agentStepsList");
     if (stepsList) {
       const steps = brand.agent_steps || [];
-      stepsList.innerHTML = steps.map((s) => `<li class="flex items-start gap-1.5"><span class="text-[#FF4F1F]">›</span><span>${escapeHtml(s)}</span></li>`).join("");
+      stepsList.innerHTML = steps
+        .map(
+          (s) =>
+            `<li class="flex items-start gap-1.5"><span style="color: var(--cyan); font-weight: 700;">›</span><span>${escapeHtml(s)}</span></li>`
+        )
+        .join("");
     }
 
     // Follow-up questions when site signals are weak
@@ -489,16 +498,16 @@
         followUpFields.innerHTML = questions
           .map(
             (q, idx) => `
-            <div class="p-2.5 rounded-lg bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-1">
-              <label class="block font-mono-code text-[10px] uppercase text-[#FF4F1F] font-semibold">
+            <div class="p-2.5 space-y-1" style="background: var(--booth); border: var(--border-control);">
+              <label class="block proof-meta-kicker proof-meta-kicker--magenta">
                 0${idx + 1} // ${escapeHtml(q.topic || "Clarification")}
               </label>
-              <p class="text-[11px] text-[#0B0C0E] font-medium leading-snug">${escapeHtml(q.question)}</p>
+              <p class="text-xs font-bold">${escapeHtml(q.question)}</p>
               <input
                 type="text"
                 name="${escapeHtml(q.id || `q_${idx}`)}"
                 placeholder="${escapeHtml(q.placeholder || "Your preference...")}"
-                class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#0B0C0E]/20 rounded focus:outline-none focus:border-[#FF4F1F]"
+                class="text-xs"
               />
             </div>
           `
@@ -514,10 +523,10 @@
       const dot = document.getElementById("geminiDot");
       const txt = document.getElementById("geminiStatusText");
       if (meta.gemini_configured) {
-        dot.className = "w-2 h-2 rounded-full bg-emerald-500";
+        dot.style.backgroundColor = "var(--pass)";
         txt.textContent = `Gemini (${meta.gemini_model || "gemini-3.8-flash"}) Active`;
       } else {
-        dot.className = "w-2 h-2 rounded-full bg-amber-500";
+        dot.style.backgroundColor = "var(--yellow)";
         txt.textContent = "Heuristic Engine (Set GEMINI_API_KEY for Live LLM)";
       }
     }
@@ -558,12 +567,12 @@
         if (field.type === "textarea") {
           return `
             <div>
-              <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">${escapeHtml(field.label)}</label>
+              <label class="block proof-meta-kicker mb-1">${escapeHtml(field.label)}</label>
               <textarea
                 name="${field.name}"
                 rows="2"
                 placeholder="${escapeHtml(field.placeholder || "")}"
-                class="w-full px-3 py-2 text-xs bg-white border border-[#0B0C0E]/20 rounded-lg focus:outline-none focus:border-[#0B0C0E]"
+                class="text-xs"
                 ${field.required ? "required" : ""}
               >${escapeHtml(val)}</textarea>
             </div>
@@ -571,13 +580,13 @@
         }
         return `
           <div>
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">${escapeHtml(field.label)}</label>
+            <label class="block proof-meta-kicker mb-1">${escapeHtml(field.label)}</label>
             <input
               type="text"
               name="${field.name}"
               value="${escapeHtml(val)}"
               placeholder="${escapeHtml(field.placeholder || "")}"
-              class="w-full px-3 py-2 text-xs bg-white border border-[#0B0C0E]/20 rounded-lg focus:outline-none focus:border-[#0B0C0E]"
+              class="text-xs"
               ${field.required ? "required" : ""}
             />
           </div>
@@ -864,8 +873,11 @@
           mediaStream.getTracks().forEach((t) => t.stop());
           mediaStream = null;
         }
-        if (recordDot) recordDot.className = "w-2.5 h-2.5 rounded-full bg-[#FF4F1F]";
-        if (recordBtn) recordBtn.classList.remove("bg-rose-700");
+        if (recordDot) recordDot.style.backgroundColor = "var(--magenta-bright)";
+        if (recordBtn) {
+          recordBtn.classList.remove("btn-magenta");
+          recordBtn.classList.add("btn-ink");
+        }
 
         const rawBlob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
         const wavBlob = await convertBlobToWavIfPossible(rawBlob);
@@ -876,8 +888,11 @@
       mediaRecorder.start();
       isRecordingVoice = true;
       if (recordLabel) recordLabel.textContent = "⏹ Stop & Check Spoken Pitch (Max 30s)";
-      if (recordDot) recordDot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping";
-      if (recordBtn) recordBtn.classList.add("bg-rose-700");
+      if (recordDot) recordDot.style.backgroundColor = "var(--yellow)";
+      if (recordBtn) {
+        recordBtn.classList.remove("btn-ink");
+        recordBtn.classList.add("btn-magenta");
+      }
 
       // Enforce 30 second maximum recording duration
       recordStopTimer = setTimeout(() => {
@@ -911,33 +926,33 @@
       `${c.total_items || 0} total brand items (${c.accepted_logos || 0} logos, ${c.accepted_colors || 0} colours, ${c.accepted_typography || 0} type, ${c.accepted_voice || 0} voice, ${c.accepted_examples || 0} examples, ${c.accepted_rules || 0} rules)`;
   }
 
+  /* Proof sheet violation card:
+     - Magenta for violations
+     - Yellow highlighter on the offending text (excerpt)
+     - Monospace black ink code block for concrete fix */
   function renderViolationCardHtml(v) {
     const isMeasured = v.type === "measured";
-    const borderCls = isMeasured ? "border-rose-600/30 bg-white" : "border-amber-600/30 bg-white";
-    const pillCls = isMeasured
-      ? "bg-rose-100 text-rose-900 border-rose-300"
-      : "bg-amber-100 text-amber-900 border-amber-300";
     const typeLabel = isMeasured ? "MEASURED RULE" : "JUDGEMENT CALL";
     const humanTag = v.needs_human_review
-      ? `<span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-semibold">Human Review</span>`
+      ? `<span class="status-badge status-badge-proposed">Human Review</span>`
       : "";
     return `
-      <div class="p-3.5 rounded-lg border ${borderCls} space-y-2 shadow-xs">
+      <div class="proof-mark-violation space-y-2">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded border font-semibold ${pillCls}">${typeLabel}</span>
-            <span class="font-mono-code text-[11px] font-semibold text-[#0B0C0E]">${escapeHtml(v.category)}</span>
+            <span class="proof-mark-pill-violation">${typeLabel}</span>
+            <span class="font-mono-code text-xs font-bold">${escapeHtml(v.category)}</span>
           </div>
           ${humanTag}
         </div>
-        <p class="text-xs text-[#0B0C0E] leading-relaxed">${escapeHtml(v.message)}</p>
+        <p class="text-xs">${escapeHtml(v.message)}</p>
         ${
           v.excerpt
-            ? `<div class="px-2.5 py-1.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/10 font-mono-code text-[11px] text-rose-800 truncate">Excerpt: ${escapeHtml(v.excerpt)}</div>`
+            ? `<div class="text-xs font-mono-code">Offending text: <mark class="proof-highlighter">${escapeHtml(v.excerpt)}</mark></div>`
             : ""
         }
-        <div class="p-2.5 rounded bg-[#0F1115] text-emerald-300 font-mono-code text-[11px] leading-relaxed">
-          <span class="text-[#FF4F1F] uppercase font-semibold">Fix → </span>${escapeHtml(v.fix)}
+        <div class="code-proof-block text-xs">
+          <span style="color: var(--yellow); font-weight: 700; text-transform: uppercase;">Fix → </span>${escapeHtml(v.fix)}
         </div>
       </div>
     `;
@@ -951,10 +966,8 @@
 
     const scoreBadge = document.getElementById("checkScoreBadge");
     if (scoreBadge) {
-      scoreBadge.textContent = `${data.score ?? 100} / 100 ${data.passed ? "PASSED" : "NEEDS FIXES"}`;
-      scoreBadge.className = data.passed
-        ? "font-mono-code text-xs uppercase px-2.5 py-0.5 rounded font-semibold bg-emerald-400 text-black"
-        : "font-mono-code text-xs uppercase px-2.5 py-0.5 rounded font-semibold bg-[#FF4F1F] text-white";
+      scoreBadge.textContent = `${data.score ?? 100} / 100 ${data.passed ? "PASSED" : "VIOLATIONS MARKED"}`;
+      scoreBadge.className = data.passed ? "proof-mark-pill-pass" : "proof-mark-pill-violation";
     }
 
     const sourceBadge = document.getElementById("checkSourceBadge");
@@ -980,17 +993,23 @@
     const judgementList = data.judgement_violations || [];
 
     const mBadge = document.getElementById("measuredCountBadge");
-    if (mBadge) mBadge.textContent = `${measuredList.length} violation(s)`;
+    if (mBadge) {
+      mBadge.textContent = `${measuredList.length} violation(s)`;
+      mBadge.className = measuredList.length > 0 ? "status-badge status-badge-rejected" : "status-badge status-badge-accepted";
+    }
 
     const jBadge = document.getElementById("judgementCountBadge");
-    if (jBadge) jBadge.textContent = `${judgementList.length} call(s)`;
+    if (jBadge) {
+      jBadge.textContent = `${judgementList.length} call(s)`;
+      jBadge.className = judgementList.length > 0 ? "status-badge status-badge-rejected" : "status-badge status-badge-accepted";
+    }
 
     const mContainer = document.getElementById("measuredViolationsList");
     if (mContainer) {
       mContainer.innerHTML =
         measuredList.length > 0
           ? measuredList.map(renderViolationCardHtml).join("")
-          : `<div class="p-3 rounded-lg bg-emerald-50 border border-emerald-600/20 text-emerald-900 font-mono-code text-xs">✓ All measured rules passed (hex palette, font families, casing, punctuation, lexical ban list).</div>`;
+          : `<div class="proof-mark-pass font-mono-code text-xs"><span class="proof-mark-pill-pass mr-2">PASS</span>All measured rules passed (hex palette, font families, casing, punctuation, lexical ban list).</div>`;
     }
 
     const jContainer = document.getElementById("judgementViolationsList");
@@ -998,7 +1017,7 @@
       jContainer.innerHTML =
         judgementList.length > 0
           ? judgementList.map(renderViolationCardHtml).join("")
-          : `<div class="p-3 rounded-lg bg-emerald-50 border border-emerald-600/20 text-emerald-900 font-mono-code text-xs">✓ All judgement calls aligned (editorial voice, cadence, authority, and token coherence).</div>`;
+          : `<div class="proof-mark-pass font-mono-code text-xs"><span class="proof-mark-pill-pass mr-2">PASS</span>All judgement calls aligned (editorial voice, cadence, authority, and token coherence).</div>`;
     }
 
     const fixedPre = document.getElementById("checkFixedOutputPre");
@@ -1013,10 +1032,9 @@
       btn.addEventListener("click", () => {
         const target = btn.getAttribute("data-section-tab");
         document.querySelectorAll(".section-nav-btn").forEach((b) => {
-          b.classList.remove("bg-[#0B0C0E]", "text-white");
-          b.classList.add("text-[#0B0C0E]");
+          b.classList.remove("is-active");
         });
-        btn.classList.add("bg-[#0B0C0E]", "text-white");
+        btn.classList.add("is-active");
 
         document.querySelectorAll(".brand-section").forEach((secEl) => {
           if (target === "all" || secEl.id === `section-${target}`) {
@@ -1037,7 +1055,7 @@
         if (res.ok) {
           const data = await res.json();
           renderBrand(data.brand);
-          showToast(`Loaded ${data.brand.company_name} Brand Home`);
+          showToast(`Loaded ${data.brand.company_name} Brand Proof Sheet`);
         }
       });
     }
@@ -1052,15 +1070,9 @@
       if (msg) {
         onboardErrorBanner.textContent = msg;
         onboardErrorBanner.classList.remove("hidden");
-        if (onboardUrlInput) {
-          onboardUrlInput.classList.add("border-rose-600");
-        }
       } else {
         onboardErrorBanner.textContent = "";
         onboardErrorBanner.classList.add("hidden");
-        if (onboardUrlInput) {
-          onboardUrlInput.classList.remove("border-rose-600");
-        }
       }
     }
 
@@ -1076,7 +1088,7 @@
       const btn = document.getElementById("onboardSubmitBtn");
       const origText = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = `<span>Synthesizing Brand System...</span>`;
+      btn.innerHTML = `<span>Synthesizing Brand Proof...</span>`;
       try {
         const res = await fetch("/api/onboard/url", {
           method: "POST",
@@ -1371,9 +1383,9 @@
       btn.addEventListener("click", () => {
         activeExportTab = btn.getAttribute("data-export-tab");
         document.querySelectorAll(".export-tab-btn").forEach((b) => {
-          b.className = "export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15";
+          b.className = "export-tab-btn btn-proof text-xs font-mono-code";
         });
-        btn.className = "export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-[#FF4F1F] text-white";
+        btn.className = "export-tab-btn btn-cyan text-xs font-mono-code";
         updateExportModalView();
       });
     });
@@ -1451,7 +1463,7 @@
             showToast(
               data.passed
                 ? "Artifact passed all brand checks (100/100)"
-                : `Found ${data.counts?.total_violations || 0} brand violation(s)`
+                : `Marked ${data.counts?.total_violations || 0} brand violation(s) on proof`
             );
           }
         } catch (err) {

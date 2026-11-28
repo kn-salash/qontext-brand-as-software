@@ -3,82 +3,88 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Qontext — Brand as Software</title>
+  <title>Qontext — Brand as Software (Print Proofing Booth)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,100..125,400..900;1,100..125,400..900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body class="min-h-screen swiss-grid-bg text-[#0B0C0E] selection:bg-[#FF4F1F] selection:text-white">
+<body class="booth-shell">
 
-  <!-- Top System Utility Bar -->
-  <header class="sticky top-0 z-30 bg-[#F7F5F0]/95 backdrop-blur border-b border-[#0B0C0E]/15">
-    <div class="max-w-[1440px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-lg bg-[#0B0C0E] flex items-center justify-center shadow-sm">
+  <!-- Top Proofing Booth Control Bar -->
+  <header class="booth-header">
+    <div class="booth-header-inner">
+      <div class="booth-brand-mark">
+        <div class="registration-badge" aria-hidden="true">
           <svg viewBox="0 0 32 32" class="w-5 h-5" fill="none">
-            <circle cx="15" cy="15" r="7" stroke="#F7F5F0" stroke-width="2.5"/>
-            <path d="M20 20L26 26" stroke="#FF4F1F" stroke-width="2.8" stroke-linecap="round"/>
+            <circle cx="16" cy="16" r="10" stroke="currentColor" stroke-width="2.5"/>
+            <path d="M16 2V30M2 16H30" stroke="currentColor" stroke-width="2"/>
           </svg>
         </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="font-semibold tracking-tight text-base">Qontext</span>
-            <span class="font-mono-code text-[11px] uppercase px-2 py-0.5 bg-[#0B0C0E] text-[#F7F5F0] rounded">Brand Home</span>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="type-section text-lg">Qontext</span>
+            <span class="status-badge status-badge-proposed">PROOF BOOTH // BRAND HOME</span>
+            <span class="cmyk-registration-strip" title="CMYK Process Registration">
+              <span class="cmyk-chip cmyk-chip--c"></span>
+              <span class="cmyk-chip cmyk-chip--m"></span>
+              <span class="cmyk-chip cmyk-chip--y"></span>
+              <span class="cmyk-chip cmyk-chip--k"></span>
+            </span>
           </div>
-          <p class="text-xs text-[#5C6068] hidden sm:block">Living brand &amp; design system people shape and agents put to work</p>
+          <p class="text-xs hidden sm:block" style="color: var(--graphite);">Living brand proof sheet people inspect and agents execute</p>
         </div>
       </div>
 
       <!-- Preset Switcher & Engine Status -->
-      <div class="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
-        <div class="flex items-center gap-1.5 bg-white border border-[#0B0C0E]/15 rounded-lg px-2.5 py-1.5 text-xs">
-          <span class="font-mono-code text-[#5C6068] uppercase text-[10px]">Brand Preset:</span>
-          <select id="presetSelect" class="bg-transparent font-medium text-[#0B0C0E] focus:outline-none cursor-pointer">
+      <div class="booth-toolbar">
+        <div class="flex items-center gap-2">
+          <label for="presetSelect" class="proof-meta-kicker">Preset:</label>
+          <select id="presetSelect" class="w-auto font-mono-code text-xs cursor-pointer">
             <option value="qontext-ai">Qontext (Default)</option>
             <option value="linear-app">Linear</option>
             <option value="stripe-com">Stripe</option>
           </select>
         </div>
 
-        <div id="geminiStatusBadge" class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#0B0C0E]/15 bg-white text-xs font-mono-code">
-          <span id="geminiDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+        <div id="geminiStatusBadge" class="hidden md:flex items-center gap-2 px-3 py-2 font-mono-code text-xs" style="background: var(--sheet); border: var(--border-control);">
+          <span id="geminiDot" class="w-2.5 h-2.5 inline-block" style="background: var(--yellow); border: 0.0625rem solid var(--ink);"></span>
           <span id="geminiStatusText">Engine: Heuristic + Gemini Ready</span>
         </div>
 
-        <button id="acceptAllBtn" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition flex items-center gap-1.5">
+        <button id="acceptAllBtn" type="button" class="btn-pass text-xs font-mono-code">
           <span>✓ Accept All Proposed</span>
         </button>
 
-        <button id="openExportModalBtn" class="px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] text-xs font-mono-code transition flex items-center gap-1.5">
+        <button id="openExportModalBtn" type="button" class="btn-ink text-xs font-mono-code">
           <span>⚡ Agent Context / MCP</span>
         </button>
       </div>
     </div>
   </header>
 
-  <!-- Main Workspace -->
-  <div class="max-w-[1440px] mx-auto px-4 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
+  <!-- Main Proofing Booth Workspace (Desktop: fills window & scrolls inside panels; Phone: 1-col stack with 16px gutters) -->
+  <div class="booth-workspace">
 
-    <!-- Left Navigation & Agent Onboarding Rail -->
-    <aside class="lg:col-span-3 space-y-6">
-      <!-- Agent URL Onboarding Card -->
-      <div class="card-structural rounded-xl p-5 shadow-sm">
+    <!-- Left Rail: Onboarding & Proof Sheet Directory -->
+    <aside class="booth-rail" aria-label="Onboarding and Proof Directory">
+      <!-- Agent URL Onboarding Proof Sheet -->
+      <div class="proof-sheet proof-sheet--header">
         <div class="flex items-center justify-between mb-2">
-          <span class="font-mono-code text-[11px] uppercase tracking-wider text-[#FF4F1F] font-semibold">Agent Onboarding</span>
-          <span class="font-mono-code text-[10px] text-[#5C6068]">URL → System</span>
+          <span class="proof-meta-kicker proof-meta-kicker--cyan">Agent Onboarding</span>
+          <span class="proof-meta-kicker">URL → Proof Sheet</span>
         </div>
-        <h2 class="font-editorial text-2xl leading-tight mb-2">Extract a brand system from any domain</h2>
-        <p class="text-xs text-[#5C6068] mb-4">Point the Qontext agent at a company URL to synthesize logos, colours, typography, tone of voice, examples, and agent guidance.</p>
-        <form id="onboardForm" class="space-y-2.5">
+        <h2 class="type-section text-xl mb-2">Pull a brand proof from any domain</h2>
+        <p class="text-xs mb-4" style="color: var(--graphite);">Point the Qontext agent at a company URL to extract swatches, type specimens, voice rules, examples, and agent guidance.</p>
+        <form id="onboardForm" class="space-y-3">
           <div>
             <label for="onboardUrlInput" class="sr-only">Company Website URL</label>
             <input
               id="onboardUrlInput"
               type="text"
               placeholder="e.g. https://linear.app or stripe.com"
-              class="w-full px-3 py-2 text-xs font-mono-code bg-[#F7F5F0] border border-[#0B0C0E]/20 rounded-lg focus:outline-none focus:border-[#FF4F1F]"
+              class="font-mono-code text-xs"
               required
             />
           </div>
@@ -87,43 +93,43 @@
             <input
               id="onboardNotesInput"
               type="text"
-              placeholder="Optional notes (e.g. 'B2B dark editorial')"
-              class="w-full px-3 py-1.5 text-xs bg-white border border-[#0B0C0E]/15 rounded-lg focus:outline-none focus:border-[#0B0C0E]"
+              placeholder="Optional notes (e.g. 'B2B industrial proof')"
+              class="text-xs"
             />
           </div>
           <div
             id="onboardErrorBanner"
             role="alert"
-            class="hidden px-3 py-2 rounded-lg bg-rose-50 border border-rose-600/30 text-rose-800 text-xs font-mono-code leading-snug"
+            class="hidden proof-mark-violation text-xs font-mono-code"
           ></div>
           <button
             id="onboardSubmitBtn"
             type="submit"
-            class="w-full py-2 px-4 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-medium text-xs transition flex items-center justify-center gap-2 shadow-sm"
+            class="btn-cyan w-full text-xs font-mono-code"
           >
-            <span>Inspect &amp; Propose Brand Home</span>
+            <span>Inspect &amp; Stage Proof Sheet</span>
           </button>
         </form>
 
         <!-- Agent execution steps log -->
-        <div id="agentStepsContainer" class="mt-4 pt-3 border-t border-[#0B0C0E]/10 space-y-1.5">
-          <div class="font-mono-code text-[10px] uppercase text-[#5C6068]">Agent Trace</div>
-          <ul id="agentStepsList" class="text-[11px] text-[#0B0C0E]/80 space-y-1 font-mono-code"></ul>
+        <div id="agentStepsContainer" class="mt-4 pt-3 space-y-1.5" style="border-top: var(--border-hair);">
+          <div class="proof-meta-kicker">Agent Proof Log</div>
+          <ul id="agentStepsList" class="text-xs space-y-1 font-mono-code"></ul>
         </div>
 
         <!-- Follow-up Questions Panel (shown when site signals are weak) -->
-        <div id="followUpContainer" class="hidden mt-4 pt-3 border-t border-[#FF4F1F]/30 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#FF4F1F] font-semibold">⚡ Weak Signals — Follow-Up Questions</span>
-            <span id="signalStrengthBadge" class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">2-3 questions</span>
+        <div id="followUpContainer" class="hidden mt-4 pt-3 space-y-2.5" style="border-top: 0.125rem solid var(--magenta);">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="proof-meta-kicker proof-meta-kicker--magenta">⚡ Weak Signals — Follow-Up Questions</span>
+            <span id="signalStrengthBadge" class="status-badge status-badge-proposed">2-3 questions</span>
           </div>
-          <p class="text-[11px] text-[#5C6068] leading-snug">Answer 2–3 quick questions so the onboarding agent can sharpen proposed tokens while keeping your accepted brand items intact.</p>
+          <p class="text-xs" style="color: var(--graphite);">Answer 2–3 quick questions so the onboarding agent can sharpen proposed tokens while keeping your accepted brand items intact.</p>
           <form id="followUpForm" class="space-y-2.5">
             <div id="followUpFields" class="space-y-2"></div>
             <button
               id="followUpSubmitBtn"
               type="submit"
-              class="w-full py-1.5 px-3 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-white font-mono-code text-[11px] transition"
+              class="btn-ink w-full font-mono-code text-xs"
             >
               Refine Proposed Items →
             </button>
@@ -132,102 +138,102 @@
       </div>
 
       <!-- Brand Home Section Directory -->
-      <nav class="card-structural rounded-xl p-4 space-y-1">
-        <div class="px-2 pb-2 mb-1 border-b border-[#0B0C0E]/10 flex items-center justify-between">
-          <span class="font-mono-code text-[11px] uppercase tracking-wider text-[#5C6068]">Brand Home Sections</span>
-          <span id="totalTokenCountBadge" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0] text-[#0B0C0E]">0 items</span>
+      <nav class="proof-sheet space-y-1.5" aria-label="Brand Proof Sections">
+        <div class="proof-sheet-divider flex items-center justify-between">
+          <span class="proof-meta-kicker">Proof Sheet Index</span>
+          <span id="totalTokenCountBadge" class="status-badge status-badge-proposed">0 items</span>
         </div>
 
-        <button data-section-tab="all" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between bg-[#0B0C0E] text-white">
-          <span>All Brand Home Pillars</span>
-          <span class="font-mono-code text-[10px] opacity-80">Overview</span>
+        <button data-section-tab="all" type="button" class="section-nav-btn is-active text-xs">
+          <span>All Brand Proof Sheets</span>
+          <span class="section-nav-count">ALL</span>
         </button>
-        <button data-section-tab="logos" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
+        <button data-section-tab="logos" type="button" class="section-nav-btn text-xs">
           <span>01. Logos &amp; Marks</span>
-          <span id="count-logos" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
+          <span id="count-logos" class="section-nav-count">0</span>
         </button>
-        <button data-section-tab="colors" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
-          <span>02. Colour System</span>
-          <span id="count-colors" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
+        <button data-section-tab="colors" type="button" class="section-nav-btn text-xs">
+          <span>02. Colour Swatches</span>
+          <span id="count-colors" class="section-nav-count">0</span>
         </button>
-        <button data-section-tab="typography" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
-          <span>03. Typography Scale</span>
-          <span id="count-typography" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
+        <button data-section-tab="typography" type="button" class="section-nav-btn text-xs">
+          <span>03. Type Specimens</span>
+          <span id="count-typography" class="section-nav-count">0</span>
         </button>
-        <button data-section-tab="voice" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
-          <span>04. Tone of Voice</span>
-          <span id="count-voice" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
+        <button data-section-tab="voice" type="button" class="section-nav-btn text-xs">
+          <span>04. Voice Rules</span>
+          <span id="count-voice" class="section-nav-count">0</span>
         </button>
-        <button data-section-tab="examples" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
+        <button data-section-tab="examples" type="button" class="section-nav-btn text-xs">
           <span>05. Exemplary Work</span>
-          <span id="count-examples" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
+          <span id="count-examples" class="section-nav-count">0</span>
         </button>
-        <button data-section-tab="rules" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
+        <button data-section-tab="rules" type="button" class="section-nav-btn text-xs">
           <span>06. Do / Don't Guardrails</span>
-          <span id="count-rules" class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[#F7F5F0]">0</span>
+          <span id="count-rules" class="section-nav-count">0</span>
         </button>
-        <button data-section-tab="checker" class="section-nav-btn w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:bg-[#F7F5F0] text-[#0B0C0E]">
-          <span>07. Brand in Action Checker</span>
-          <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#FF4F1F]/15 text-[#FF4F1F]">/check</span>
+        <button data-section-tab="checker" type="button" class="section-nav-btn text-xs">
+          <span>07. Proofing Booth Checker</span>
+          <span class="section-nav-count">/check</span>
         </button>
       </nav>
 
-      <!-- Live Brand Specimen Card -->
-      <div class="card-structural rounded-xl overflow-hidden">
-        <div class="px-4 py-2.5 bg-[#0B0C0E] text-[#F7F5F0] flex items-center justify-between">
-          <span class="font-mono-code text-[11px] uppercase tracking-wider">Live Brand Specimen</span>
-          <span class="font-mono-code text-[10px] text-[#FF4F1F]">REALTIME TOKENS</span>
+      <!-- Live Brand Specimen Sheet -->
+      <div class="proof-sheet p-0 overflow-hidden">
+        <div class="px-4 py-2.5 flex items-center justify-between" style="background: var(--ink); color: var(--sheet); border-bottom: var(--border-control);">
+          <span class="font-mono-code text-xs uppercase font-bold">Live Brand Proof</span>
+          <span class="font-mono-code text-xs" style="color: var(--yellow);">CMYK SPECIMEN</span>
         </div>
-        <div id="liveSpecimenPreview" class="p-5 transition-all">
+        <div id="liveSpecimenPreview" class="p-4">
           <!-- Populated dynamically from current brand state -->
         </div>
       </div>
     </aside>
 
-    <!-- Main Content Column -->
-    <main class="lg:col-span-9 space-y-10">
+    <!-- Main Proofing Stage -->
+    <main class="booth-stage">
 
-      <!-- Brand Identity Masthead (Editable Meta) -->
-      <section class="card-structural rounded-2xl p-6 sm:p-8 relative overflow-hidden">
-        <div class="flex flex-col md:flex-row md:items-start justify-between gap-6">
-          <div class="space-y-3 flex-1">
-            <div class="flex items-center gap-3 flex-wrap">
-              <span class="font-mono-code text-xs uppercase tracking-widest px-2.5 py-1 rounded bg-[#0B0C0E] text-[#F7F5F0]" id="brandSourceBadge">SOURCE: SEED</span>
-              <a id="brandUrlLink" href="https://qontext.ai" target="_blank" rel="noopener" class="font-mono-code text-xs text-[#FF4F1F] hover:underline">https://qontext.ai</a>
-              <span id="brandVoiceBadge" class="font-mono-code text-[11px] px-2.5 py-0.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/20 text-[#0B0C0E]">🎙 Voice: 2rvLkgYrTjtRKncj</span>
+      <!-- Brand Identity Masthead Proof Sheet (Editable Meta) -->
+      <section class="proof-sheet proof-sheet--header">
+        <div class="flex flex-col md:flex-row md:items-start justify-between gap-4">
+          <div class="space-y-3 flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="status-badge" style="background: var(--ink); color: var(--sheet);" id="brandSourceBadge">SOURCE: SEED</span>
+              <a id="brandUrlLink" href="https://qontext.ai" target="_blank" rel="noopener" class="font-mono-code text-xs underline" style="color: var(--cyan);">https://qontext.ai</a>
+              <span id="brandVoiceBadge" class="status-badge" style="background: var(--booth); color: var(--ink); border: 0.0625rem solid var(--ink);">🎙 Voice: 2rvLkgYrTjtRKncj</span>
             </div>
-            <h1 id="brandCompanyName" class="font-editorial text-4xl sm:text-5xl tracking-tight text-[#0B0C0E]">Qontext</h1>
-            <p id="brandTagline" class="text-base sm:text-lg font-medium text-[#0B0C0E]/90 max-w-3xl"></p>
-            <p id="brandSummary" class="text-sm text-[#5C6068] max-w-3xl leading-relaxed"></p>
+            <h1 id="brandCompanyName" class="type-display text-3xl sm:text-5xl">Qontext</h1>
+            <p id="brandTagline" class="text-base sm:text-lg font-bold max-w-3xl"></p>
+            <p id="brandSummary" class="text-sm max-w-3xl" style="color: var(--graphite);"></p>
           </div>
           <div class="flex items-center gap-2 self-start flex-wrap">
-            <button id="hearBrandTaglineBtn" type="button" class="px-3.5 py-2 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] text-xs font-mono-code transition flex items-center gap-1.5">
+            <button id="hearBrandTaglineBtn" type="button" class="btn-ink text-xs font-mono-code">
               <span>🔊 Hear it</span>
             </button>
-            <button id="editMetaToggleBtn" class="px-3.5 py-2 rounded-lg border border-[#0B0C0E]/20 hover:border-[#0B0C0E] bg-[#F7F5F0] text-xs font-medium transition">
-              ✎ Edit Brand Profile
+            <button id="editMetaToggleBtn" type="button" class="btn-proof text-xs font-mono-code">
+              <span>✎ Edit Brand Profile</span>
             </button>
           </div>
         </div>
 
-        <div id="globalVoiceNoticeBanner" class="hidden mt-4 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-500/40 text-amber-900 text-xs font-mono-code flex items-center justify-between gap-3">
+        <div id="globalVoiceNoticeBanner" class="hidden mt-4 p-3 font-mono-code text-xs flex items-center justify-between gap-3" style="background: var(--yellow); color: var(--ink); border: var(--border-control);">
           <span id="globalVoiceNoticeText"></span>
-          <button type="button" id="closeGlobalVoiceNoticeBtn" class="text-amber-800 hover:text-black font-bold">✕</button>
+          <button type="button" id="closeGlobalVoiceNoticeBtn" class="btn-ink text-xs px-2.5 py-1">✕</button>
         </div>
 
         <!-- Inline Collapsible Meta Editor -->
-        <form id="metaEditForm" class="hidden mt-6 pt-6 border-t border-[#0B0C0E]/15 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <form id="metaEditForm" class="hidden mt-6 pt-5 grid grid-cols-1 sm:grid-cols-2 gap-4" style="border-top: var(--border-hair);">
           <div>
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Company Name</label>
-            <input id="metaCompanyInput" type="text" class="w-full px-3 py-2 text-sm border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]" required />
+            <label for="metaCompanyInput" class="block proof-meta-kicker mb-1">Company Name</label>
+            <input id="metaCompanyInput" type="text" required />
           </div>
           <div>
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Canonical Domain URL</label>
-            <input id="metaUrlInput" type="text" class="w-full px-3 py-2 text-sm font-mono-code border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]" required />
+            <label for="metaUrlInput" class="block proof-meta-kicker mb-1">Canonical Domain URL</label>
+            <input id="metaUrlInput" type="text" class="font-mono-code" required />
           </div>
           <div>
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Gradium Brand Voice Preset</label>
-            <select id="metaVoicePresetSelect" class="w-full px-3 py-2 text-sm font-mono-code border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]">
+            <label for="metaVoicePresetSelect" class="block proof-meta-kicker mb-1">Gradium Brand Voice Preset</label>
+            <select id="metaVoicePresetSelect" class="font-mono-code">
               <option value="2rvLkgYrTjtRKncj">Warren (EN-US) — 2rvLkgYrTjtRKncj</option>
               <option value="So1JQqkLvBzUhTIP">Lydia (EN-GB) — So1JQqkLvBzUhTIP</option>
               <option value="KWJiFWu2O9nMPYcR">John (EN-US) — KWJiFWu2O9nMPYcR</option>
@@ -241,39 +247,39 @@
             </select>
           </div>
           <div>
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Gradium Voice ID (`voice_id`)</label>
-            <input id="metaVoiceIdInput" type="text" placeholder="e.g. 2rvLkgYrTjtRKncj or Bla6SbVMczYnOhfK" class="w-full px-3 py-2 text-sm font-mono-code border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]" required />
+            <label for="metaVoiceIdInput" class="block proof-meta-kicker mb-1">Gradium Voice ID (`voice_id`)</label>
+            <input id="metaVoiceIdInput" type="text" placeholder="e.g. 2rvLkgYrTjtRKncj or Bla6SbVMczYnOhfK" class="font-mono-code" required />
           </div>
           <div class="sm:col-span-2">
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Brand Positioning Tagline</label>
-            <input id="metaTaglineInput" type="text" class="w-full px-3 py-2 text-sm border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]" required />
+            <label for="metaTaglineInput" class="block proof-meta-kicker mb-1">Brand Positioning Tagline</label>
+            <input id="metaTaglineInput" type="text" required />
           </div>
           <div class="sm:col-span-2">
-            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Aesthetic &amp; Design Language Summary (Read by Agents)</label>
-            <textarea id="metaSummaryInput" rows="2" class="w-full px-3 py-2 text-sm border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]"></textarea>
+            <label for="metaSummaryInput" class="block proof-meta-kicker mb-1">Aesthetic &amp; Design Language Summary (Read by Agents)</label>
+            <textarea id="metaSummaryInput" rows="2"></textarea>
           </div>
-          <div class="sm:col-span-2 flex justify-end gap-2">
-            <button type="button" id="cancelMetaBtn" class="px-4 py-2 rounded-lg border border-[#0B0C0E]/20 text-xs font-medium">Cancel</button>
-            <button type="submit" class="px-4 py-2 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium">Save Brand Profile</button>
+          <div class="sm:col-span-2 flex justify-end gap-2 flex-wrap">
+            <button type="button" id="cancelMetaBtn" class="btn-proof text-xs">Cancel</button>
+            <button type="submit" class="btn-ink text-xs">Save Brand Profile</button>
           </div>
         </form>
       </section>
 
       <!-- Onboarding Proposal Review Strip -->
-      <section id="proposalReviewBanner" class="hidden rounded-2xl p-5 bg-[#FFF7ED] border border-[#FED7AA] shadow-sm">
+      <section id="proposalReviewBanner" class="hidden proof-sheet" style="background: var(--yellow); border: var(--border-control);">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div class="space-y-1">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-mono-code text-[11px] uppercase tracking-wider px-2 py-0.5 rounded bg-[#FF4F1F] text-white font-semibold">Onboarding Proposals Ready</span>
-              <span id="proposalReviewSummary" class="font-mono-code text-xs text-[#9A3412]"></span>
+              <span class="status-badge" style="background: var(--ink); color: var(--sheet);">Onboarding Proposals Staged</span>
+              <span id="proposalReviewSummary" class="font-mono-code text-xs font-bold"></span>
             </div>
-            <p class="text-xs text-[#7C2D12]">Review proposed colours, typography, tone of voice, and do/don't rules below — accept or edit each item individually, or accept all at once.</p>
+            <p class="text-xs">Inspect proposed swatches, type specimens, voice rules, and guardrails below — accept or edit each proof sheet individually, or accept all at once.</p>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
-            <button type="button" id="filterProposedToggleBtn" class="px-3 py-1.5 rounded-lg border border-[#C2410C]/30 bg-white hover:bg-amber-50 text-[#9A3412] text-xs font-mono-code transition">
+            <button type="button" id="filterProposedToggleBtn" class="btn-proof text-xs font-mono-code">
               Filter: All Items
             </button>
-            <button type="button" id="bannerAcceptAllBtn" class="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition">
+            <button type="button" id="bannerAcceptAllBtn" class="btn-pass text-xs font-mono-code">
               ✓ Accept All Proposed
             </button>
           </div>
@@ -281,190 +287,192 @@
       </section>
 
       <!-- 01. LOGOS & MARKS -->
-      <section id="section-logos" class="brand-section space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <section id="section-logos" class="brand-section space-y-3">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">01 // Identity Assets</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Logos, Lockups &amp; Mark Guidance</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--cyan">01 // Identity Assets &amp; Registration Marks</span>
+            <h2 class="type-section text-2xl mt-0.5">Logos, Lockups &amp; Mark Guidance</h2>
           </div>
-          <button data-add-section="logos" class="open-add-modal-btn self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium hover:bg-[#25282E] transition">
+          <button data-add-section="logos" type="button" class="open-add-modal-btn btn-ink self-start sm:self-auto text-xs font-mono-code">
             + Add Logo Variant
           </button>
         </div>
-        <div id="logosGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"></div>
+        <div id="logosGrid" class="proof-grid-3"></div>
       </section>
 
-      <!-- 02. COLOUR SYSTEM -->
-      <section id="section-colors" class="brand-section space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <!-- 02. COLOUR SYSTEM (SWATCHES) -->
+      <section id="section-colors" class="brand-section space-y-3">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">02 // Chromatic Tokens</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Colour Palette &amp; Surface Hierarchy</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--magenta">02 // Chromatic Swatch Sheet</span>
+            <h2 class="type-section text-2xl mt-0.5">Colour Palette &amp; Surface Hierarchy</h2>
           </div>
-          <button data-add-section="colors" class="open-add-modal-btn self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium hover:bg-[#25282E] transition">
+          <button data-add-section="colors" type="button" class="open-add-modal-btn btn-ink self-start sm:self-auto text-xs font-mono-code">
             + Add Colour Token
           </button>
         </div>
-        <div id="colorsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"></div>
+        <div id="colorsGrid" class="proof-grid-3"></div>
       </section>
 
-      <!-- 03. TYPOGRAPHY -->
-      <section id="section-typography" class="brand-section space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <!-- 03. TYPOGRAPHY SPECIMENS -->
+      <section id="section-typography" class="brand-section space-y-3">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">03 // Typographic System</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Typography Roles, Scales &amp; Casing</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--cyan">03 // Type Specimen Sheet</span>
+            <h2 class="type-section text-2xl mt-0.5">Typography Roles, Scales &amp; Casing</h2>
           </div>
-          <button data-add-section="typography" class="open-add-modal-btn self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium hover:bg-[#25282E] transition">
+          <button data-add-section="typography" type="button" class="open-add-modal-btn btn-ink self-start sm:self-auto text-xs font-mono-code">
             + Add Typography Role
           </button>
         </div>
-        <div id="typographyGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+        <div id="typographyGrid" class="proof-grid-2"></div>
       </section>
 
-      <!-- 04. TONE OF VOICE -->
-      <section id="section-voice" class="brand-section space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <!-- 04. TONE OF VOICE RULES -->
+      <section id="section-voice" class="brand-section space-y-3">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">04 // Verbal Identity</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Tone of Voice Pillars &amp; Cadence</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--magenta">04 // Verbal Proof Sheet</span>
+            <h2 class="type-section text-2xl mt-0.5">Tone of Voice Pillars &amp; Cadence</h2>
           </div>
-          <button data-add-section="voice" class="open-add-modal-btn self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium hover:bg-[#25282E] transition">
+          <button data-add-section="voice" type="button" class="open-add-modal-btn btn-ink self-start sm:self-auto text-xs font-mono-code">
             + Add Voice Pillar
           </button>
         </div>
-        <div id="voiceGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+        <div id="voiceGrid" class="proof-grid-2"></div>
       </section>
 
       <!-- 05. EXEMPLARY WORK & EXAMPLES -->
-      <section id="section-examples" class="brand-section space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <section id="section-examples" class="brand-section space-y-3">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">05 // Canonical Benchmarks</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Exemplary Work &amp; Reference Patterns</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--pass">05 // Canonical Proof Benchmarks</span>
+            <h2 class="type-section text-2xl mt-0.5">Exemplary Work &amp; Reference Patterns</h2>
           </div>
-          <button data-add-section="examples" class="open-add-modal-btn self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium hover:bg-[#25282E] transition">
+          <button data-add-section="examples" type="button" class="open-add-modal-btn btn-ink self-start sm:self-auto text-xs font-mono-code">
             + Add Exemplary Pattern
           </button>
         </div>
-        <div id="examplesGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+        <div id="examplesGrid" class="proof-grid-2"></div>
       </section>
 
       <!-- 06. DO / DON'T GUARDRAILS -->
-      <section id="section-rules" class="brand-section space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <section id="section-rules" class="brand-section space-y-3">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">06 // Executable Constraints</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Do / Don't Guardrails for Agents</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--magenta">06 // Executable Proof Constraints</span>
+            <h2 class="type-section text-2xl mt-0.5">Do / Don't Guardrails for Agents</h2>
           </div>
-          <button data-add-section="rules" class="open-add-modal-btn self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-[#0B0C0E] text-white text-xs font-medium hover:bg-[#25282E] transition">
+          <button data-add-section="rules" type="button" class="open-add-modal-btn btn-ink self-start sm:self-auto text-xs font-mono-code">
             + Add Guardrail Rule
           </button>
         </div>
-        <div id="rulesGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+        <div id="rulesGrid" class="proof-grid-2"></div>
       </section>
 
-      <!-- 07. BRAND IN ACTION: AGENT API + COMPLIANCE CHECKER -->
-      <section id="section-checker" class="brand-section space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#0B0C0E]/15 pb-3">
+      <!-- 07. BRAND IN ACTION: AGENT API + PROOF CHECKER -->
+      <section id="section-checker" class="brand-section space-y-4">
+        <div class="proof-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span class="font-mono-code text-xs uppercase tracking-widest text-[#FF4F1F]">07 // Brand in Action</span>
-            <h2 class="font-editorial text-3xl mt-0.5">Agent Endpoints &amp; Live Output Checker</h2>
+            <span class="proof-meta-kicker proof-meta-kicker--cyan">07 // Brand in Action — Proofing Desk</span>
+            <h2 class="type-section text-2xl mt-0.5">Agent Endpoints &amp; Live Output Checker</h2>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
-            <a href="/brand.json" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg border border-[#0B0C0E]/20 bg-white hover:border-[#0B0C0E] font-mono-code text-xs text-[#0B0C0E] transition">
+            <a href="/brand.json" target="_blank" rel="noopener" class="btn-proof font-mono-code text-xs">
               GET /brand.json ↗
             </a>
-            <a href="/skill.md" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg border border-[#0B0C0E]/20 bg-white hover:border-[#0B0C0E] font-mono-code text-xs text-[#0B0C0E] transition">
+            <a href="/skill.md" target="_blank" rel="noopener" class="btn-proof font-mono-code text-xs">
               GET /skill.md ↗
             </a>
           </div>
         </div>
 
         <!-- Check a Spoken Draft (Gradium STT -> /api/check -> Gradium TTS) -->
-        <div class="card-structural rounded-2xl p-6 space-y-4">
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b border-[#0B0C0E]/10">
+        <div class="proof-sheet space-y-4">
+          <div class="proof-sheet-divider flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-mono-code text-[11px] uppercase tracking-wider text-[#FF4F1F] font-semibold">Gradium Brand Voice</span>
-                <span id="gradiumStatusBadge" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/15 text-[#0B0C0E]">Voice: 2rvLkgYrTjtRKncj</span>
+                <span class="proof-meta-kicker proof-meta-kicker--cyan">Gradium Brand Voice</span>
+                <span id="gradiumStatusBadge" class="status-badge" style="background: var(--booth); color: var(--ink); border: 0.0625rem solid var(--ink);">Voice: 2rvLkgYrTjtRKncj</span>
               </div>
-              <h3 class="font-semibold text-base text-[#0B0C0E] mt-1">Check a Spoken Draft (`POST /api/voice`)</h3>
-              <p class="text-xs text-[#5C6068] mt-0.5">
-                Record a spoken pitch (push-to-talk, max 30 s / 2 MB) or upload a WAV clip. Qontext transcribes it via Gradium STT, checks violations against your brand's voice rules, and speaks back the review with your brand's Gradium voice.
+              <h3 class="type-section text-lg mt-1">Check a Spoken Draft (`POST /api/voice`)</h3>
+              <p class="text-xs mt-1" style="color: var(--graphite);">
+                Record a spoken pitch (push-to-talk, max 30 s / 2 MB) or upload a WAV clip. Qontext transcribes it via Gradium STT, marks violations against your brand's voice rules, and speaks back the proof review.
               </p>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 id="recordVoiceBtn"
-                class="px-4 py-2 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-white font-mono-code text-xs transition flex items-center gap-2 shadow-sm"
+                class="btn-ink font-mono-code text-xs"
               >
-                <span id="recordVoiceDot" class="w-2.5 h-2.5 rounded-full bg-[#FF4F1F]"></span>
+                <span id="recordVoiceDot" class="w-2.5 h-2.5 inline-block" style="background: var(--magenta-bright); border: 0.0625rem solid var(--sheet);"></span>
                 <span id="recordVoiceLabel">🎙 Record Spoken Pitch (Max 30s)</span>
               </button>
-              <label for="voiceAudioFileInput" class="px-3 py-2 rounded-lg border border-[#0B0C0E]/20 hover:border-[#0B0C0E] bg-[#F7F5F0] text-xs font-mono-code cursor-pointer transition">
+              <label for="voiceAudioFileInput" class="btn-proof font-mono-code text-xs">
                 ↑ Upload Audio
               </label>
               <input id="voiceAudioFileInput" type="file" accept="audio/*" class="hidden" />
             </div>
           </div>
 
-          <div id="voiceFallbackNotice" class="hidden px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-500/40 text-amber-900 text-xs font-mono-code"></div>
+          <div id="voiceFallbackNotice" class="hidden p-3 font-mono-code text-xs" style="background: var(--yellow); color: var(--ink); border: var(--border-control);"></div>
 
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <label for="voiceFallbackInput" class="sr-only">Spoken pitch text draft</label>
             <input
               id="voiceFallbackInput"
               type="text"
               placeholder="Or type a spoken pitch draft to test voice check &amp; Gradium TTS reply..."
-              class="flex-1 px-3 py-2 text-xs font-mono-code bg-[#F7F5F0] border border-[#0B0C0E]/20 rounded-lg focus:outline-none focus:border-[#FF4F1F]"
+              class="flex-1 font-mono-code text-xs"
             />
             <button
               type="button"
               id="runVoiceTextFallbackBtn"
-              class="px-3.5 py-2 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-mono-code text-xs transition"
+              class="btn-cyan font-mono-code text-xs"
             >
               🔊 Check &amp; Speak Draft
             </button>
           </div>
 
-          <div id="voiceDraftResultContainer" class="hidden pt-3 border-t border-[#0B0C0E]/10 space-y-3">
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div class="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#5C6068] font-semibold">1. Gradium STT Transcript</span>
-                  <button type="button" id="hearTranscriptBtn" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-white border border-[#0B0C0E]/20 hover:border-[#0B0C0E]">🔊 Hear it</button>
+          <div id="voiceDraftResultContainer" class="hidden pt-3 space-y-3" style="border-top: var(--border-hair);">
+            <div class="proof-grid-2">
+              <div class="proof-sheet space-y-1.5" style="background: var(--booth);">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="proof-meta-kicker">1. Gradium STT Transcript</span>
+                  <button type="button" id="hearTranscriptBtn" class="btn-proof font-mono-code text-xs">🔊 Hear it</button>
                 </div>
-                <p id="voiceTranscriptText" class="text-xs font-mono-code text-[#0B0C0E] leading-relaxed"></p>
+                <p id="voiceTranscriptText" class="text-xs font-mono-code"></p>
               </div>
-              <div class="p-3.5 rounded-xl bg-[#0F1115] text-white space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#FF4F1F] font-semibold">2. Brand Voice Review &amp; Audio Reply</span>
-                  <button type="button" id="hearReplyBtn" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white">🔊 Hear Reply</button>
+              <div class="code-proof-block space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono-code text-xs uppercase font-bold" style="color: var(--yellow);">2. Brand Voice Proof &amp; Audio Reply</span>
+                  <button type="button" id="hearReplyBtn" class="btn-yellow font-mono-code text-xs">🔊 Hear Reply</button>
                 </div>
-                <p id="voiceReplyText" class="text-xs font-mono-code text-gray-200 leading-relaxed"></p>
+                <p id="voiceReplyText" class="text-xs font-mono-code"></p>
               </div>
             </div>
-            <audio id="voiceAudioPlayer" controls class="hidden w-full h-9"></audio>
+            <audio id="voiceAudioPlayer" controls class="hidden w-full"></audio>
           </div>
         </div>
 
-        <div class="card-structural rounded-2xl p-6 space-y-5">
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#0B0C0E]/10">
+        <!-- Compliance Checker Proof Sheet -->
+        <div class="proof-sheet space-y-5">
+          <div class="proof-sheet-divider flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h3 class="font-semibold text-base text-[#0B0C0E]">Verify Copy or HTML (`POST /check`)</h3>
-              <p class="text-xs text-[#5C6068] mt-0.5">
-                Paste agent-generated copy or HTML below. Qontext separates deterministic <strong>Measured Rules</strong> (hex tokens, font stacks, casing, banned buzzwords) from nuanced <strong>Judgement Calls</strong> (tone of voice, hedging, visual hierarchy) with concrete fixes.
+              <h3 class="type-section text-lg">Verify Copy or HTML (`POST /check`)</h3>
+              <p class="text-xs mt-1" style="color: var(--graphite);">
+                Paste agent-generated copy or HTML below. Qontext marks deterministic <strong>Measured Rules</strong> and nuanced <strong>Judgement Calls</strong> like a proof sheet: magenta marks for violations, pass green for clean checks, and a yellow highlighter on offending text.
               </p>
             </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button type="button" id="sampleBadCopyBtn" class="px-2.5 py-1 rounded border border-rose-600/30 bg-rose-50 hover:bg-rose-100 text-rose-900 font-mono-code text-[11px] transition">
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="sampleBadCopyBtn" class="btn-magenta font-mono-code text-xs">
                 Load Drifted Copy
               </button>
-              <button type="button" id="sampleBadHtmlBtn" class="px-2.5 py-1 rounded border border-amber-600/30 bg-amber-50 hover:bg-amber-100 text-amber-900 font-mono-code text-[11px] transition">
+              <button type="button" id="sampleBadHtmlBtn" class="btn-yellow font-mono-code text-xs">
                 Load Off-Brand HTML
               </button>
-              <button type="button" id="sampleCleanBtn" class="px-2.5 py-1 rounded border border-emerald-600/30 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-mono-code text-[11px] transition">
+              <button type="button" id="sampleCleanBtn" class="btn-pass font-mono-code text-xs">
                 Load On-Brand Specimen
               </button>
             </div>
@@ -472,21 +480,21 @@
 
           <form id="brandCheckForm" class="space-y-3">
             <div>
-              <label for="checkContentInput" class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">
-                Artifact Payload (Copy or HTML)
+              <label for="checkContentInput" class="block proof-meta-kicker mb-1">
+                Artifact Payload (Copy or HTML to Proof)
               </label>
               <textarea
                 id="checkContentInput"
                 rows="5"
                 placeholder="Paste copy or HTML snippet to check against your active brand system..."
-                class="w-full px-3.5 py-2.5 text-xs font-mono-code bg-[#F7F5F0] border border-[#0B0C0E]/20 rounded-xl focus:outline-none focus:border-[#FF4F1F] leading-relaxed"
+                class="font-mono-code text-xs"
                 required
               ></textarea>
             </div>
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="flex items-center gap-2">
-                <label for="checkFormatSelect" class="font-mono-code text-[11px] uppercase text-[#5C6068]">Format:</label>
-                <select id="checkFormatSelect" class="px-2.5 py-1.5 text-xs font-mono-code rounded-lg border border-[#0B0C0E]/20 bg-white">
+                <label for="checkFormatSelect" class="proof-meta-kicker">Format:</label>
+                <select id="checkFormatSelect" class="w-auto font-mono-code text-xs">
                   <option value="auto">Auto-Detect</option>
                   <option value="copy">Copy / Prose</option>
                   <option value="html">HTML / UI Component</option>
@@ -495,75 +503,75 @@
               <button
                 id="runCheckSubmitBtn"
                 type="submit"
-                class="px-5 py-2 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-medium text-xs transition shadow-sm"
+                class="btn-cyan font-mono-code text-xs"
               >
-                ⚡ Run Brand Compliance Check
+                ⚡ Run Brand Proof Check
               </button>
             </div>
           </form>
 
-          <!-- Check Results Container -->
-          <div id="checkResultsContainer" class="hidden pt-4 border-t border-[#0B0C0E]/15 space-y-5">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-[#0F1115] text-white">
-              <div class="space-y-1">
+          <!-- Check Results Proof Sheet Container -->
+          <div id="checkResultsContainer" class="hidden pt-4 space-y-5" style="border-top: var(--border-control);">
+            <div class="code-proof-block flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="space-y-1.5">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span id="checkScoreBadge" class="font-mono-code text-xs uppercase px-2.5 py-0.5 rounded font-semibold bg-emerald-500 text-black">100 / 100</span>
-                  <span id="checkSourceBadge" class="font-mono-code text-[11px] uppercase px-2 py-0.5 rounded bg-white/10 text-white/80">ENGINE: HEURISTIC</span>
-                  <span id="checkHumanReviewBadge" class="hidden font-mono-code text-[11px] uppercase px-2 py-0.5 rounded bg-amber-400 text-black font-semibold">⚠ Human Taste Review Recommended</span>
+                  <span id="checkScoreBadge" class="proof-mark-pill-pass">100 / 100 PASSED</span>
+                  <span id="checkSourceBadge" class="status-badge" style="background: var(--graphite); color: var(--sheet);">ENGINE: HEURISTIC</span>
+                  <span id="checkHumanReviewBadge" class="hidden status-badge status-badge-proposed">⚠ Human Taste Review Recommended</span>
                 </div>
-                <p id="checkSummaryText" class="text-xs text-gray-300 font-mono-code"></p>
+                <p id="checkSummaryText" class="text-xs font-mono-code"></p>
               </div>
               <div class="flex items-center gap-2">
                 <button
                   type="button"
                   id="applyFixedContentBtn"
-                  class="px-3.5 py-1.5 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-mono-code text-xs transition"
+                  class="btn-yellow font-mono-code text-xs"
                 >
                   ✦ Apply Suggested Fixes to Editor
                 </button>
               </div>
             </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="proof-grid-2">
               <!-- Measured Rules Column -->
-              <div class="p-4 rounded-xl bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-3">
-                <div class="flex items-center justify-between">
+              <div class="proof-sheet space-y-3" style="background: var(--booth);">
+                <div class="flex items-center justify-between gap-2">
                   <div>
-                    <span class="font-mono-code text-[10px] uppercase tracking-wider text-rose-700 font-semibold">Deterministic Tokens &amp; Lexical</span>
-                    <h4 class="font-semibold text-sm text-[#0B0C0E]">Measured Rule Violations</h4>
+                    <span class="proof-meta-kicker proof-meta-kicker--magenta">Deterministic Tokens &amp; Lexical Marks</span>
+                    <h4 class="type-section text-base">Measured Rule Violations</h4>
                   </div>
-                  <span id="measuredCountBadge" class="font-mono-code text-xs px-2 py-0.5 rounded bg-white border border-[#0B0C0E]/15">0</span>
+                  <span id="measuredCountBadge" class="status-badge status-badge-rejected">0</span>
                 </div>
                 <div id="measuredViolationsList" class="space-y-2.5"></div>
               </div>
 
               <!-- Judgement Calls Column -->
-              <div class="p-4 rounded-xl bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-3">
-                <div class="flex items-center justify-between">
+              <div class="proof-sheet space-y-3" style="background: var(--booth);">
+                <div class="flex items-center justify-between gap-2">
                   <div>
-                    <span class="font-mono-code text-[10px] uppercase tracking-wider text-amber-800 font-semibold">Nuanced Voice, Cadence &amp; Coherence</span>
-                    <h4 class="font-semibold text-sm text-[#0B0C0E]">Judgement Calls</h4>
+                    <span class="proof-meta-kicker proof-meta-kicker--cyan">Nuanced Voice, Cadence &amp; Coherence</span>
+                    <h4 class="type-section text-base">Judgement Calls</h4>
                   </div>
-                  <span id="judgementCountBadge" class="font-mono-code text-xs px-2 py-0.5 rounded bg-white border border-[#0B0C0E]/15">0</span>
+                  <span id="judgementCountBadge" class="status-badge status-badge-proposed">0</span>
                 </div>
                 <div id="judgementViolationsList" class="space-y-2.5"></div>
               </div>
             </div>
 
             <!-- Auto-Corrected Output Preview -->
-            <div class="p-4 rounded-xl bg-[#141619] text-white space-y-2">
+            <div class="code-proof-block space-y-2.5">
               <div class="flex items-center justify-between flex-wrap gap-2">
-                <span class="font-mono-code text-[11px] uppercase tracking-wider text-emerald-400">✓ Suggested On-Brand Fix (`fixed_content`)</span>
-                <div class="flex items-center gap-2">
-                  <button type="button" id="hearFixedContentBtn" class="font-mono-code text-[11px] px-2.5 py-1 rounded bg-[#FF4F1F] hover:bg-[#e03e12] text-white transition">
+                <span class="proof-mark-pill-pass">✓ Suggested On-Brand Proof (`fixed_content`)</span>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <button type="button" id="hearFixedContentBtn" class="btn-cyan font-mono-code text-xs">
                     🔊 Hear it
                   </button>
-                  <button type="button" id="copyFixedContentBtn" class="font-mono-code text-[11px] px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white transition">
+                  <button type="button" id="copyFixedContentBtn" class="btn-yellow font-mono-code text-xs">
                     Copy Fixed Output
                   </button>
                 </div>
               </div>
-              <pre id="checkFixedOutputPre" class="font-mono-code text-xs text-emerald-300 whitespace-pre-wrap overflow-x-auto leading-relaxed"></pre>
+              <pre id="checkFixedOutputPre" class="font-mono-code text-xs"></pre>
             </div>
           </div>
         </div>
@@ -572,26 +580,26 @@
   </div>
 
   <!-- Universal Item Editor / Creator Modal -->
-  <div id="itemModal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-[#F7F5F0] border border-[#0B0C0E] rounded-2xl max-w-xl w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between pb-3 border-b border-[#0B0C0E]/15">
+  <div id="itemModal" class="proof-modal-backdrop hidden">
+    <div class="proof-modal-sheet">
+      <div class="proof-sheet-divider flex items-center justify-between gap-3">
         <div>
-          <span id="modalSectionLabel" class="font-mono-code text-[11px] uppercase text-[#FF4F1F]">SECTION</span>
-          <h3 id="modalTitle" class="font-editorial text-2xl">Edit Brand Item</h3>
+          <span id="modalSectionLabel" class="proof-meta-kicker proof-meta-kicker--cyan">SECTION</span>
+          <h3 id="modalTitle" class="type-section text-xl">Edit Brand Item</h3>
         </div>
-        <button id="closeItemModalBtn" class="w-8 h-8 rounded-lg border border-[#0B0C0E]/20 flex items-center justify-center text-sm hover:bg-black/5">✕</button>
+        <button id="closeItemModalBtn" type="button" class="btn-proof text-xs font-mono-code">✕</button>
       </div>
 
       <form id="itemModalForm" class="mt-4 space-y-4">
         <div id="modalDynamicFields" class="space-y-3"></div>
 
         <!-- Dedicated Agent Guidance Field (Present on every item) -->
-        <div class="p-3.5 rounded-xl bg-[#0F1115] text-white space-y-2">
-          <div class="flex items-center justify-between">
-            <label for="field_agent_guidance" class="font-mono-code text-[11px] uppercase tracking-wider text-[#FF4F1F] flex items-center gap-1.5">
+        <div class="agent-guidance-box space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="field_agent_guidance" class="font-mono-code text-xs uppercase font-bold" style="color: var(--yellow);">
               <span>⚡ Guidance for Agents (MCP / Prompt Rule)</span>
             </label>
-            <button type="button" id="aiSharpenGuidanceBtn" class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[11px] font-mono-code text-amber-300 transition">
+            <button type="button" id="aiSharpenGuidanceBtn" class="btn-yellow text-xs font-mono-code">
               ✦ AI Sharpen Guidance
             </button>
           </div>
@@ -600,23 +608,23 @@
             name="agent_guidance"
             rows="3"
             placeholder="Explicit instructions for coding and copywriting agents when applying this asset..."
-            class="w-full px-3 py-2 text-xs font-mono-code bg-black/40 border border-white/15 rounded-lg text-white focus:outline-none focus:border-[#FF4F1F]"
+            class="font-mono-code text-xs"
             required
           ></textarea>
         </div>
 
-        <div class="flex items-center justify-between pt-2">
-          <div>
-            <label for="field_status" class="font-mono-code text-[11px] uppercase text-[#5C6068] mr-2">Status:</label>
-            <select id="field_status" name="status" class="px-2.5 py-1.5 text-xs font-mono-code rounded-lg border border-[#0B0C0E]/20 bg-white">
+        <div class="flex items-center justify-between pt-2 gap-3 flex-wrap">
+          <div class="flex items-center gap-2">
+            <label for="field_status" class="proof-meta-kicker">Status:</label>
+            <select id="field_status" name="status" class="w-auto font-mono-code text-xs">
               <option value="accepted">accepted</option>
               <option value="proposed">proposed</option>
               <option value="rejected">rejected</option>
             </select>
           </div>
           <div class="flex items-center gap-2">
-            <button type="button" id="cancelItemModalBtn" class="px-4 py-2 rounded-lg border border-[#0B0C0E]/20 text-xs font-medium">Cancel</button>
-            <button type="submit" class="px-5 py-2 rounded-lg bg-[#0B0C0E] hover:bg-[#23272E] text-white text-xs font-medium">Save to Brand Home</button>
+            <button type="button" id="cancelItemModalBtn" class="btn-proof text-xs">Cancel</button>
+            <button type="submit" class="btn-ink text-xs">Save to Brand Home</button>
           </div>
         </div>
       </form>
@@ -624,28 +632,28 @@
   </div>
 
   <!-- Agent Context / MCP Export Modal -->
-  <div id="exportModal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-[#0F1115] text-[#F7F5F0] border border-white/15 rounded-2xl max-w-3xl w-full p-6 shadow-2xl max-h-[90vh] flex flex-col">
-      <div class="flex items-center justify-between pb-4 border-b border-white/10">
+  <div id="exportModal" class="proof-modal-backdrop hidden">
+    <div class="proof-modal-sheet max-w-3xl flex flex-col">
+      <div class="proof-sheet-divider flex items-center justify-between gap-3">
         <div>
-          <span class="font-mono-code text-[11px] uppercase text-[#FF4F1F]">Brand in Action // Agent Payload</span>
-          <h3 class="font-editorial text-3xl text-white">Live Agent Context, CSS Tokens &amp; MCP Resource</h3>
+          <span class="proof-meta-kicker proof-meta-kicker--cyan">Brand in Action // Agent Payload</span>
+          <h3 class="type-section text-2xl">Live Agent Context, CSS Tokens &amp; MCP Resource</h3>
         </div>
-        <button id="closeExportModalBtn" class="w-8 h-8 rounded-lg border border-white/20 flex items-center justify-center text-sm hover:bg-white/10">✕</button>
+        <button id="closeExportModalBtn" type="button" class="btn-proof text-xs font-mono-code">✕</button>
       </div>
 
-      <div class="flex items-center gap-2 mt-4 flex-wrap">
-        <button data-export-tab="markdown" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-[#FF4F1F] text-white">GET /skill.md (Agent Skill)</button>
-        <button data-export-tab="brand_json" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15">GET /brand.json (Structured JSON)</button>
-        <button data-export-tab="css" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15">CSS Custom Properties</button>
-        <button data-export-tab="mcp" class="export-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono-code bg-white/10 text-white/80 hover:bg-white/15">MCP JSON Resource</button>
+      <div class="flex items-center gap-2 mt-2 flex-wrap">
+        <button data-export-tab="markdown" type="button" class="export-tab-btn btn-cyan text-xs font-mono-code">GET /skill.md (Agent Skill)</button>
+        <button data-export-tab="brand_json" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">GET /brand.json (Structured JSON)</button>
+        <button data-export-tab="css" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">CSS Custom Properties</button>
+        <button data-export-tab="mcp" type="button" class="export-tab-btn btn-proof text-xs font-mono-code">MCP JSON Resource</button>
       </div>
 
-      <pre id="exportCodeOutput" class="mt-4 p-4 rounded-xl bg-black/60 border border-white/10 font-mono-code text-xs text-emerald-300 overflow-auto flex-1 leading-relaxed"></pre>
+      <pre id="exportCodeOutput" class="mt-4 flex-1"></pre>
 
-      <div class="mt-4 pt-3 border-t border-white/10 flex items-center justify-between">
-        <span id="exportStatsLabel" class="font-mono-code text-xs text-white/60"></span>
-        <button id="copyExportBtn" class="px-4 py-2 rounded-lg bg-white text-[#0B0C0E] font-mono-code text-xs font-semibold hover:bg-white/90 transition">
+      <div class="mt-4 pt-3 flex items-center justify-between gap-3 flex-wrap" style="border-top: var(--border-hair);">
+        <span id="exportStatsLabel" class="font-mono-code text-xs" style="color: var(--graphite);"></span>
+        <button id="copyExportBtn" type="button" class="btn-ink font-mono-code text-xs">
           Copy Payload to Clipboard
         </button>
       </div>
@@ -653,7 +661,7 @@
   </div>
 
   <!-- Toast Banner -->
-  <div id="toastBanner" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-[#0B0C0E] text-white text-xs font-mono-code shadow-xl border border-white/15"></div>
+  <div id="toastBanner" class="fixed bottom-4 right-4 z-50 hidden px-4 py-3 text-xs font-mono-code" style="background: var(--ink); color: var(--sheet); border: 0.125rem solid var(--yellow);"></div>
 
   <script src="/static/app.js"></script>
 </body>

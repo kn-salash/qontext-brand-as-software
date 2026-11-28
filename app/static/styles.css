@@ -1,91 +1,717 @@
+/* ==========================================================================
+   QONTEXT — PRINT PROOFING BOOTH DESIGN SPEC (QONTEXT-20)
+   Neutral grey booth wall, white proof sheets, pure black ink,
+   and CMYK process colours as accents.
+   ========================================================================== */
+
 :root {
-  --bg-canvas: #F7F5F0;
-  --bg-surface: #FFFFFF;
-  --ink-primary: #0B0C0E;
-  --ink-secondary: #5C6068;
-  --accent-signal: #FF4F1F;
-  --border-hairline: rgba(11, 12, 14, 0.12);
+  /* Core Palette Tokens (single source of truth) */
+  --booth: #e4e4e3;
+  --sheet: #ffffff;
+  --ink: #000000;
+  --graphite: #444444;
+  --hair: #c4c4c2;
+  --magenta: #c4006a;
+  --magenta-bright: #ec008c;
+  --cyan: #00678a;
+  --cyan-bright: #00aeef;
+  --yellow: #ffd900;
+  --pass: #006b39;
+
+  /* Semantic Aliases (bound strictly to the core tokens) */
+  --action-color: var(--cyan);
+  --action-bright: var(--cyan-bright);
+  --violation-color: var(--magenta);
+  --violation-bright: var(--magenta-bright);
+  --highlight-color: var(--yellow);
+  --pass-color: var(--pass);
+
+  /* Typography Stacks */
+  --font-sans: 'Archivo', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+  /* Geometry & Borders */
+  --radius: 0.125rem; /* 2px everywhere */
+  --border-control: 0.125rem solid var(--ink); /* 2px solid ink */
+  --border-sheet: 0.125rem solid var(--ink);
+  --border-hair: 0.0625rem solid var(--hair);
+  --control-min-height: 2.75rem; /* >= 44px at 16px root */
 }
 
-* {
+/* Fluid Root Font Size:
+   16px on phones (<= 640px), ~17px on laptops (~1280px–1440px),
+   scaling smoothly with viewport on 2K/4K screens */
+html {
+  font-size: 16px;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  background-color: var(--booth);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+  overflow-x: hidden;
+}
+
+@media (min-width: 48rem) {
+  html {
+    font-size: clamp(16px, 0.875rem + 0.22vw, 22px);
+  }
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+  border-radius: var(--radius);
 }
 
 body {
-  background-color: var(--bg-canvas);
-  color: var(--ink-primary);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  margin: 0;
+  padding: 0;
+  background-color: var(--booth);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+::selection {
+  background-color: var(--yellow);
+  color: var(--ink);
+}
+
+/* ==========================================================================
+   TYPOGRAPHY SPECIMEN RULES (Archivo)
+   - Display headings: font-stretch 125%, weight 850, letter-spacing -0.025em, line-height 0.94
+   - Section headings: font-stretch 118%, weight 750, line-height 1.1
+   - Body: line-height 1.5
+   ========================================================================== */
+
+.type-display,
+h1 {
+  font-family: var(--font-sans);
+  font-stretch: 125%;
+  font-variation-settings: "wdth" 125, "wght" 850;
+  font-weight: 850;
+  letter-spacing: -0.025em;
+  line-height: 0.94;
+  color: var(--ink);
   margin: 0;
 }
 
-.font-editorial {
-  font-family: 'Instrument Serif', Georgia, serif;
+.type-section,
+h2,
+h3 {
+  font-family: var(--font-sans);
+  font-stretch: 118%;
+  font-variation-settings: "wdth" 118, "wght" 750;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+  color: var(--ink);
+  margin: 0;
 }
 
-.font-mono-code {
-  font-family: 'JetBrains Mono', monospace;
+h4 {
+  font-family: var(--font-sans);
+  font-stretch: 112%;
+  font-variation-settings: "wdth" 112, "wght" 700;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink);
+  margin: 0;
+}
+
+p,
+li,
+blockquote,
+dd,
+dt {
+  line-height: 1.5;
+  margin: 0;
+}
+
+.font-mono-code,
+code,
+pre {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.swiss-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(11, 12, 14, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(11, 12, 14, 0.04) 1px, transparent 1px);
-  background-size: 32px 32px;
+/* Code blocks: pure black ink background with light sheet text, monospace */
+pre,
+.code-proof-block {
+  background-color: var(--ink);
+  color: var(--sheet);
+  border: var(--border-control);
+  border-radius: var(--radius);
+  padding: 0.875rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
 }
 
+/* ==========================================================================
+   PRINT PROOFING BOOTH LAYOUT & RESPONSIVE PANELS
+   - Desktop: working screen fills the window (100dvh) and scrolls inside panels
+   - Phone: stacks in one column with 16px (1rem) gutters, no sideways scroll
+   ========================================================================== */
+
+.booth-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--booth);
+  color: var(--ink);
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+/* Top Proofing Booth Control Bar */
+.booth-header {
+  background-color: var(--sheet);
+  border-bottom: var(--border-control);
+  padding: 0.625rem 1rem;
+  z-index: 30;
+  flex-shrink: 0;
+}
+
+.booth-header-inner {
+  max-width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.booth-brand-mark {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.registration-badge {
+  width: 2.5rem;
+  height: 2.5rem;
+  background-color: var(--ink);
+  color: var(--sheet);
+  border: var(--border-control);
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* CMYK Process Registration Bars */
+.cmyk-registration-strip {
+  display: inline-flex;
+  align-items: center;
+  border: 0.0625rem solid var(--ink);
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cmyk-chip {
+  width: 0.625rem;
+  height: 0.625rem;
+  display: inline-block;
+}
+.cmyk-chip--c { background-color: var(--cyan-bright); }
+.cmyk-chip--m { background-color: var(--magenta-bright); }
+.cmyk-chip--y { background-color: var(--yellow); }
+.cmyk-chip--k { background-color: var(--ink); }
+
+.booth-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Main Working Screen Grid */
+.booth-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  padding: 1rem; /* 16px gutters on phones */
+  width: 100%;
+  max-width: 100%;
+}
+
+.booth-rail,
+.booth-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (min-width: 64rem) {
+  .booth-shell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .booth-workspace {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: 22rem minmax(0, 1fr);
+    gap: 1.25rem;
+    padding: 1.25rem;
+    overflow: hidden;
+  }
+
+  .booth-rail,
+  .booth-stage {
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 0.25rem;
+  }
+}
+
+/* ==========================================================================
+   PROOF SHEETS, SWATCHES, TYPE SPECIMENS & VOICE RULES
+   ========================================================================== */
+
+.proof-sheet,
 .card-structural {
-  background: #FFFFFF;
-  border: 1px solid rgba(11, 12, 14, 0.12);
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  background-color: var(--sheet);
+  color: var(--ink);
+  border: var(--border-sheet);
+  border-radius: var(--radius);
+  padding: 1.125rem;
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.card-structural:hover {
-  border-color: rgba(11, 12, 14, 0.28);
+.proof-sheet--header {
+  border-top: 0.375rem solid var(--ink);
 }
 
+.proof-sheet-divider {
+  border-bottom: var(--border-hair);
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.875rem;
+}
+
+.proof-meta-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--graphite);
+}
+
+.proof-meta-kicker--cyan {
+  color: var(--cyan);
+}
+
+.proof-meta-kicker--magenta {
+  color: var(--magenta);
+}
+
+.proof-meta-kicker--pass {
+  color: var(--pass);
+}
+
+/* Agent Guidance Box: Black ink block with sheet text */
 .agent-guidance-box {
-  background: #0F1115;
-  color: #F3F4F6;
-  border-left: 3px solid #FF4F1F;
+  background-color: var(--ink);
+  color: var(--sheet);
+  border: var(--border-control);
+  border-left: 0.3125rem solid var(--cyan-bright);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+/* Status Marks on Proof Sheets */
+.status-badge {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.1875rem 0.5rem;
+  border-radius: var(--radius);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
 }
 
 .status-badge-accepted {
-  background-color: #ECFDF5;
-  color: #065F46;
-  border: 1px solid #A7F3D0;
+  background-color: var(--pass);
+  color: var(--sheet);
+  border: 0.0625rem solid var(--ink);
 }
 
 .status-badge-proposed {
-  background-color: #FFF7ED;
-  color: #C2410C;
-  border: 1px solid #FED7AA;
+  background-color: var(--yellow);
+  color: var(--ink);
+  border: 0.0625rem solid var(--ink);
 }
 
 .status-badge-rejected {
-  background-color: #FEF2F2;
-  color: #991B1B;
-  border: 1px solid #FECACA;
+  background-color: var(--magenta);
+  color: var(--sheet);
+  border: 0.0625rem solid var(--ink);
+}
+
+/* Proof Marks for Check Results:
+   - Magenta for violations
+   - Pass green for passes
+   - Yellow highlighter on offending text */
+.proof-mark-violation {
+  background-color: var(--sheet);
+  color: var(--ink);
+  border: 0.125rem solid var(--magenta);
+  border-left: 0.375rem solid var(--magenta);
+  border-radius: var(--radius);
+  padding: 0.875rem;
+}
+
+.proof-mark-pill-violation {
+  background-color: var(--magenta);
+  color: var(--sheet);
+  border: 0.0625rem solid var(--ink);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.125rem 0.5rem;
+}
+
+.proof-mark-pass {
+  background-color: var(--sheet);
+  color: var(--ink);
+  border: 0.125rem solid var(--pass);
+  border-left: 0.375rem solid var(--pass);
+  border-radius: var(--radius);
+  padding: 0.875rem;
+}
+
+.proof-mark-pill-pass {
+  background-color: var(--pass);
+  color: var(--sheet);
+  border: 0.0625rem solid var(--ink);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.125rem 0.5rem;
+}
+
+.proof-highlighter,
+mark.proof-highlighter {
+  background-color: var(--yellow);
+  color: var(--ink);
+  padding: 0.125rem 0.375rem;
+  border: 0.0625rem solid var(--ink);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   CONTROLS, BUTTONS, INPUTS & ACCESSIBILITY
+   - 2px radius everywhere
+   - 2px solid ink borders on controls
+   - Buttons at least 44px (2.75rem) tall
+   - Visible 3px focus ring in the action colour (--cyan)
+   - Contrast >= 4.5:1
+   ========================================================================== */
+
+button,
+.btn-proof,
+a.btn-proof,
+label.btn-proof,
+select,
+input[type="text"],
+input[type="url"],
+input[type="search"],
+textarea {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  border: var(--border-control);
+  border-radius: var(--radius);
+  min-height: var(--control-min-height);
+}
+
+button,
+.btn-proof,
+a.btn-proof,
+label.btn-proof {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  background-color: var(--sheet);
+  color: var(--ink);
+  transition: background-color 0.12s ease, color 0.12s ease;
+  max-width: 100%;
+}
+
+button:hover,
+.btn-proof:hover,
+a.btn-proof:hover,
+label.btn-proof:hover {
+  background-color: var(--booth);
+  color: var(--ink);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Control Variants using only spec palette tokens */
+.btn-ink {
+  background-color: var(--ink);
+  color: var(--sheet);
+  border: var(--border-control);
+}
+.btn-ink:hover {
+  background-color: var(--graphite);
+  color: var(--sheet);
+}
+
+.btn-cyan {
+  background-color: var(--cyan);
+  color: var(--sheet);
+  border: var(--border-control);
+}
+.btn-cyan:hover {
+  background-color: var(--ink);
+  color: var(--sheet);
+}
+
+.btn-magenta {
+  background-color: var(--magenta);
+  color: var(--sheet);
+  border: var(--border-control);
+}
+.btn-magenta:hover {
+  background-color: var(--ink);
+  color: var(--sheet);
+}
+
+.btn-pass {
+  background-color: var(--pass);
+  color: var(--sheet);
+  border: var(--border-control);
+}
+.btn-pass:hover {
+  background-color: var(--ink);
+  color: var(--sheet);
+}
+
+.btn-yellow {
+  background-color: var(--yellow);
+  color: var(--ink);
+  border: var(--border-control);
+}
+.btn-yellow:hover {
+  background-color: var(--ink);
+  color: var(--yellow);
+}
+
+/* Section directory navigation buttons */
+.section-nav-btn {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  background-color: var(--sheet);
+  color: var(--ink);
+  border: var(--border-control);
+  padding: 0.5rem 0.75rem;
+  min-height: var(--control-min-height);
+}
+
+.section-nav-btn.is-active {
+  background-color: var(--ink);
+  color: var(--sheet);
+}
+
+.section-nav-count {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  padding: 0.125rem 0.375rem;
+  border: 0.0625rem solid var(--ink);
+  background-color: var(--booth);
+  color: var(--ink);
+}
+
+.section-nav-btn.is-active .section-nav-count {
+  background-color: var(--yellow);
+  color: var(--ink);
+}
+
+/* Form Inputs & Textareas */
+input[type="text"],
+input[type="url"],
+input[type="search"],
+select,
+textarea {
+  background-color: var(--sheet);
+  color: var(--ink);
+  padding: 0.5rem 0.75rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+textarea {
+  min-height: 4.5rem;
+  line-height: 1.5;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--graphite);
+  opacity: 1;
+}
+
+/* Visible 3px Focus Ring in Action Colour */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+label.btn-proof:focus-within,
+[tabindex]:focus-visible {
+  outline: 0.1875rem solid var(--action-color);
+  outline-offset: 0.125rem;
+}
+
+/* Swatch & Specimen Grids */
+.proof-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.proof-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+@media (min-width: 48rem) {
+  .proof-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .proof-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 75rem) {
+  .proof-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.swatch-chip-block {
+  height: 6.5rem;
+  border: var(--border-control);
+  border-radius: var(--radius);
+  padding: 0.625rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.logo-preview-frame {
+  height: 8rem;
+  border: var(--border-control);
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 0.875rem;
 }
 
 .logo-preview-frame svg,
 .logo-preview-frame img {
-  width: 68px;
-  height: 68px;
+  width: 4.25rem;
+  height: 4.25rem;
   display: block;
   object-fit: contain;
 }
 
-/* Custom subtle scrollbars */
+/* Modal Backdrop & Sheet */
+.proof-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background-color: var(--booth);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  overflow-y: auto;
+}
+
+.proof-modal-sheet {
+  background-color: var(--sheet);
+  color: var(--ink);
+  border: var(--border-control);
+  border-top: 0.375rem solid var(--ink);
+  border-radius: var(--radius);
+  width: 100%;
+  max-width: 42rem;
+  max-height: 90dvh;
+  overflow-y: auto;
+  padding: 1.25rem;
+}
+
+/* Scrollbar styling using only design tokens */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 0.5rem;
+  height: 0.5rem;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(11, 12, 14, 0.04);
+  background: var(--booth);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(11, 12, 14, 0.22);
-  border-radius: 3px;
+  background: var(--graphite);
+  border: 0.0625rem solid var(--ink);
+  border-radius: var(--radius);
+}
+
+/* Reduced Motion Compliance */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
