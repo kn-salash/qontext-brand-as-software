@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
@@ -19,6 +20,7 @@ def isolated_state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     monkeypatch.setattr(main_module, "STATE_DIR", tmp_path)
     monkeypatch.setattr(main_module, "STATE_FILE", test_state_file)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GRADIUM_API_KEY", raising=False)
     main_module.reset_rate_limits_and_cache()
     return test_state_file
 
@@ -1516,3 +1518,324 @@ def test_qontext_3_post_check_with_mocked_gemini(
     assert "Architectural Clarity" in data["judgement_violations"][0]["category"]
     assert "Qontext enforces typographic hierarchy" in data["judgement_violations"][0]["fix"]
     assert "#0B0C0E" in data["fixed_content"]
+
+
+def test_qontext_19_brand_voice_id_stored_and_editable_and_hear_it_tts(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-19 Feature (1):
+    - voice_id is stored per brand in brand JSON and editable via PUT /api/brand/meta.
+    - 'Hear it' (POST /api/voice/tts) speaks copy or tone-of-voice examples with the brand's voice_id
+      by calling Gradium TTS (POST https://api.gradium.ai/api/speech/tts) and parsing the NDJSON stream.
+    """
+    # 1. Check initial brand has voice_id and voice catalog endpoint works
+    brand_resp = client.get("/api/brand")
+    assert brand_resp.status_code == 200
+    brand = brand_resp.json()["brand"]
+    assert brand["voice_id"] == "2rvLkgYrTjtRKncj"
+
+    catalog_resp = client.get("/api/voice/catalog")
+    assert catalog_resp.status_code == 200
+    assert catalog_resp.json()["brand_voice_id"] == "2rvLkgYrTjtRKncj"
+    assert any(v["id"] == "Bla6SbVMczYnOhfK" for v in catalog_resp.json()["voices"])
+
+    # 2. Edit voice_id via PUT /api/brand/meta
+    update_resp = client.put(
+        "/api/brand/meta",
+        json={"voice_id": "Bla6SbVMczYnOhfK"},
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["brand"]["voice_id"] == "Bla6SbVMczYnOhfK"
+    assert client.get("/brand.json").json()["voice_id"] == "Bla6SbVMczYnOhfK"
+
+    # Blank voice_id returns 422
+    assert client.put("/api/brand/meta", json={"voice_id": "   "}).status_code == 422
+
+    # 3. Mock Gradium TTS NDJSON stream ('ready' message followed by base64 'audio' chunks)
+    monkeypatch.setenv("GRADIUM_API_KEY", "gd_secret_test_key_999")
+    fake_wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+    tts_calls: list[dict[str, Any]] = []
+
+    class DummyGradiumTTSResp:
+        status_code = 200
+        headers = {"content-type": "application/x-ndjson"}
+
+        def __init__(self) -> None:
+            ndjson_lines = [
+                json.dumps({"type": "ready", "request_id": "req-tts-1", "sample_rate": 48000}),
+                json.dumps({"type": "text", "text": "Taste is the differentiator.", "start_s": 0.0, "stop_s": 1.2}),
+                json.dumps({"type": "audio", "audio": base64.b64encode(fake_wav_bytes).decode("ascii")}),
+            ]
+            self.text = "\n".join(ndjson_lines)
+            self.content = self.text.encode("utf-8")
+
+        def raise_for_status(self) -> None:
+            return None
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gradium_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "api.gradium.ai/api/speech/tts" in str(url):
+            assert kwargs["headers"]["x-api-key"] == "gd_secret_test_key_999"
+            tts_calls.append(kwargs["json"])
+            return DummyGradiumTTSResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gradium_post)
+
+    tts_resp = client.post(
+        "/api/voice/tts",
+        json={"text": "Taste is the differentiator when anyone can generate volume."},
+    )
+    assert tts_resp.status_code == 200
+    tts_data = tts_resp.json()
+    assert tts_data["fallback"] is False
+    assert tts_data["voice_id"] == "Bla6SbVMczYnOhfK"
+    assert base64.b64decode(tts_data["audio"]) == fake_wav_bytes
+    assert len(tts_calls) == 1
+    assert tts_calls[0]["voice_id"] == "Bla6SbVMczYnOhfK"
+    assert tts_calls[0]["text"] == "Taste is the differentiator when anyone can generate volume."
+
+
+def test_qontext_19_check_spoken_draft_stt_to_check_logic_to_tts(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-19 Feature (2):
+    POST /api/voice (multipart audio) -> Gradium STT -> /api/check compliance logic -> reply_text
+    -> Gradium TTS called with the reply_text -> returns {transcript, reply_text, audio (base64 wav), check}.
+    """
+    monkeypatch.setenv("GRADIUM_API_KEY", "gd_test_voice_pipeline_key")
+
+    spoken_pitch = "WE ARE THRILLED TO ANNOUNCE OUR REVOLUTIONARY AI MAGIC! Maybe it will sort of supercharge your workflow!"
+    fake_reply_wav = b"RIFF____WAVEfmt_reply_audio_bytes"
+    stt_calls: list[dict[str, Any]] = []
+    tts_calls: list[dict[str, Any]] = []
+
+    class DummyGradiumSTTResp:
+        status_code = 200
+        headers = {"content-type": "application/x-ndjson"}
+
+        def __init__(self) -> None:
+            lines = [
+                json.dumps({"type": "text", "text": "WE ARE THRILLED TO ANNOUNCE OUR REVOLUTIONARY AI MAGIC!", "start_s": 0.1}),
+                json.dumps({"type": "text", "text": "Maybe it will sort of supercharge your workflow!", "start_s": 1.8}),
+                json.dumps({"type": "end_text", "stop_s": 3.5}),
+            ]
+            self.text = "\n".join(lines)
+            self.content = self.text.encode("utf-8")
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class DummyGradiumTTSResp:
+        status_code = 200
+        headers = {"content-type": "application/x-ndjson"}
+
+        def __init__(self) -> None:
+            lines = [
+                json.dumps({"type": "ready", "request_id": "req-tts-reply", "sample_rate": 48000}),
+                json.dumps({"type": "audio", "audio": base64.b64encode(fake_reply_wav).decode("ascii")}),
+            ]
+            self.text = "\n".join(lines)
+            self.content = self.text.encode("utf-8")
+
+        def raise_for_status(self) -> None:
+            return None
+
+    original_post = main_module.httpx.Client.post
+
+    def mock_gradium_post(self: Any, url: str, **kwargs: Any) -> Any:
+        url_str = str(url)
+        if "api.gradium.ai/api/speech/asr" in url_str:
+            assert kwargs["headers"]["x-api-key"] == "gd_test_voice_pipeline_key"
+            stt_calls.append(kwargs)
+            return DummyGradiumSTTResp()
+        if "api.gradium.ai/api/speech/tts" in url_str:
+            assert kwargs["headers"]["x-api-key"] == "gd_test_voice_pipeline_key"
+            tts_calls.append(kwargs["json"])
+            return DummyGradiumTTSResp()
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", mock_gradium_post)
+
+    sample_wav_input = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0]\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+    resp = client.post(
+        "/api/voice",
+        files={"audio": ("pitch.wav", sample_wav_input, "audio/wav")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+
+    # 1. STT produced transcript
+    assert len(stt_calls) == 1
+    assert data["transcript"] == spoken_pitch
+
+    # 2. Existing /api/check compliance logic ran on the transcript and detected violations
+    assert data["check"]["passed"] is False
+    assert data["check"]["counts"]["measured"] >= 3
+    assert data["check"]["counts"]["judgement"] >= 1
+    assert data["reply_text"]
+    assert "violation" in data["reply_text"].lower()
+
+    # 3. Gradium TTS was called with the reply_text and brand voice_id
+    assert len(tts_calls) == 1
+    assert tts_calls[0]["text"] == data["reply_text"]
+    assert tts_calls[0]["voice_id"] == "2rvLkgYrTjtRKncj"
+
+    # 4. Audio returned as base64 wav
+    assert data["audio"] == base64.b64encode(fake_reply_wav).decode("ascii")
+    assert data["fallback"] is False
+
+
+def test_qontext_19_oversize_audio_returns_413_without_calling_gradium(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-19:
+    Oversize audio (> 2 MB) returns HTTP 413 without calling Gradium.
+    """
+    monkeypatch.setenv("GRADIUM_API_KEY", "gd_test_oversize_key")
+    gradium_called = False
+    original_post = main_module.httpx.Client.post
+
+    def forbidden_post(self: Any, url: str, **kwargs: Any) -> Any:
+        nonlocal gradium_called
+        if "gradium.ai" in str(url):
+            gradium_called = True
+            raise AssertionError("Gradium should never be called for oversized >2MB audio")
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", forbidden_post)
+
+    oversize_payload = b"RIFF" + (b"\x00" * (2 * 1024 * 1024 + 100))
+    resp = client.post(
+        "/api/voice",
+        files={"audio": ("too_big.wav", oversize_payload, "audio/wav")},
+    )
+    assert resp.status_code == 413
+    assert "2 MB" in resp.json()["detail"]
+    assert gradium_called is False
+
+
+def test_qontext_19_missing_key_or_gradium_failure_text_fallback_and_key_never_leaked(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    Verify QONTEXT-19:
+    - Missing GRADIUM_API_KEY -> text fallback with visible notice on both /api/voice and /api/voice/tts.
+    - Gradium failure -> text fallback with visible notice.
+    - Per-IP voice rate limit (10 voice turns/min) -> 11th call returns 429.
+    - GRADIUM_API_KEY never appears in any response or log line.
+    """
+    # 1. Missing key fallback on /api/voice/tts and /api/voice
+    monkeypatch.delenv("GRADIUM_API_KEY", raising=False)
+
+    tts_no_key = client.post("/api/voice/tts", json={"text": "Calm authority in every release."})
+    assert tts_no_key.status_code == 200
+    tts_no_key_data = tts_no_key.json()
+    assert tts_no_key_data["fallback"] is True
+    assert tts_no_key_data["audio"] is None
+    assert tts_no_key_data["notice"]
+    assert "Text-only fallback" in tts_no_key_data["notice"]
+
+    voice_no_key = client.post(
+        "/api/voice",
+        files={"audio": ("draft.wav", b"RIFF1234WAVE", "audio/wav")},
+        data={"transcript_fallback": "Unleash revolutionary magic in your workflow!"},
+    )
+    assert voice_no_key.status_code == 200
+    voice_no_key_data = voice_no_key.json()
+    assert voice_no_key_data["fallback"] is True
+    assert voice_no_key_data["audio"] is None
+    assert voice_no_key_data["notice"]
+    assert voice_no_key_data["transcript"] == "Unleash revolutionary magic in your workflow!"
+    assert voice_no_key_data["check"]["passed"] is False
+    assert voice_no_key_data["reply_text"]
+
+    # 2. Gradium runtime failure -> graceful text fallback and key NEVER logged or returned
+    secret_key = "gd_super_secret_never_leak_key_88421"
+    monkeypatch.setenv("GRADIUM_API_KEY", secret_key)
+    original_post = main_module.httpx.Client.post
+
+    def failing_gradium_post(self: Any, url: str, **kwargs: Any) -> Any:
+        if "gradium.ai" in str(url):
+            raise main_module.httpx.HTTPError("Upstream connection error for request")
+        return original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(main_module.httpx.Client, "post", failing_gradium_post)
+
+    with caplog.at_level("DEBUG"):
+        fail_voice = client.post(
+            "/api/voice",
+            files={"audio": ("draft.wav", b"RIFF1234WAVE", "audio/wav")},
+            data={"transcript_fallback": "Taste is the differentiator when anyone can generate volume."},
+        )
+        assert fail_voice.status_code == 200
+        fail_data = fail_voice.json()
+        assert fail_data["fallback"] is True
+        assert fail_data["audio"] is None
+        assert fail_data["notice"]
+        assert fail_data["check"]["passed"] is True
+
+        brand_info = client.get("/api/brand")
+        catalog_info = client.get("/api/voice/catalog")
+
+    # Ensure the secret key NEVER appears in any response body or log line
+    for resp_obj in (fail_voice, brand_info, catalog_info):
+        assert secret_key not in resp_obj.text
+    for record in caplog.records:
+        assert secret_key not in record.getMessage()
+
+    # 3. Per-IP voice rate limit: 10 voice turns/min allowed; 11th returns 429
+    main_module.reset_rate_limits_and_cache()
+    for i in range(10):
+        r = client.post("/api/voice/tts", json={"text": f"Voice turn {i}"})
+        assert r.status_code == 200
+    r_11 = client.post("/api/voice/tts", json={"text": "Voice turn 11"})
+    assert r_11.status_code == 429
+    v_11 = client.post("/api/voice", files={"audio": ("draft.wav", b"RIFF1234WAVE", "audio/wav")})
+    assert v_11.status_code == 429
+
+
+def test_qontext_19_gradium_sdk_client_mocked_stt_and_tts(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify QONTEXT-19 also works seamlessly when GradiumClient.stt and GradiumClient.tts
+    from gradium==0.6.5 are mocked directly.
+    """
+    monkeypatch.setenv("GRADIUM_API_KEY", "gd_sdk_mock_key")
+    sdk_tts_calls: list[dict[str, Any]] = []
+    fake_sdk_wav = b"RIFF_SDK_WAV_AUDIO"
+
+    async def mock_sdk_stt(self: Any, setup: dict[str, Any], audio: bytes, sample_rate: Any = None) -> Any:
+        class DummySTTRes:
+            text = "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass."
+
+        return DummySTTRes()
+
+    async def mock_sdk_tts(self: Any, setup: dict[str, Any], text: str) -> Any:
+        sdk_tts_calls.append({"setup": setup, "text": text})
+
+        class DummyTTSRes:
+            raw_data = fake_sdk_wav
+
+        return DummyTTSRes()
+
+    monkeypatch.setattr(main_module.gradium.client.GradiumClient, "stt", mock_sdk_stt)
+    monkeypatch.setattr(main_module.gradium.client.GradiumClient, "tts", mock_sdk_tts)
+
+    resp = client.post(
+        "/api/voice",
+        files={"audio": ("clean_pitch.wav", b"RIFF1234WAVE", "audio/wav")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["transcript"] == "Codify typographic hierarchy and token rules so every agent ships on-brand on the first pass."
+    assert data["check"]["passed"] is True
+    assert data["check"]["score"] == 100
+    assert len(sdk_tts_calls) == 1
+    assert sdk_tts_calls[0]["text"] == data["reply_text"]
+    assert data["audio"] == base64.b64encode(fake_sdk_wav).decode("ascii")

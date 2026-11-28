@@ -194,16 +194,25 @@
             <div class="flex items-center gap-3 flex-wrap">
               <span class="font-mono-code text-xs uppercase tracking-widest px-2.5 py-1 rounded bg-[#0B0C0E] text-[#F7F5F0]" id="brandSourceBadge">SOURCE: SEED</span>
               <a id="brandUrlLink" href="https://qontext.ai" target="_blank" rel="noopener" class="font-mono-code text-xs text-[#FF4F1F] hover:underline">https://qontext.ai</a>
+              <span id="brandVoiceBadge" class="font-mono-code text-[11px] px-2.5 py-0.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/20 text-[#0B0C0E]">🎙 Voice: 2rvLkgYrTjtRKncj</span>
             </div>
             <h1 id="brandCompanyName" class="font-editorial text-4xl sm:text-5xl tracking-tight text-[#0B0C0E]">Qontext</h1>
             <p id="brandTagline" class="text-base sm:text-lg font-medium text-[#0B0C0E]/90 max-w-3xl"></p>
             <p id="brandSummary" class="text-sm text-[#5C6068] max-w-3xl leading-relaxed"></p>
           </div>
-          <div class="flex items-center gap-2 self-start">
+          <div class="flex items-center gap-2 self-start flex-wrap">
+            <button id="hearBrandTaglineBtn" type="button" class="px-3.5 py-2 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] text-xs font-mono-code transition flex items-center gap-1.5">
+              <span>🔊 Hear it</span>
+            </button>
             <button id="editMetaToggleBtn" class="px-3.5 py-2 rounded-lg border border-[#0B0C0E]/20 hover:border-[#0B0C0E] bg-[#F7F5F0] text-xs font-medium transition">
               ✎ Edit Brand Profile
             </button>
           </div>
+        </div>
+
+        <div id="globalVoiceNoticeBanner" class="hidden mt-4 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-500/40 text-amber-900 text-xs font-mono-code flex items-center justify-between gap-3">
+          <span id="globalVoiceNoticeText"></span>
+          <button type="button" id="closeGlobalVoiceNoticeBtn" class="text-amber-800 hover:text-black font-bold">✕</button>
         </div>
 
         <!-- Inline Collapsible Meta Editor -->
@@ -215,6 +224,25 @@
           <div>
             <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Canonical Domain URL</label>
             <input id="metaUrlInput" type="text" class="w-full px-3 py-2 text-sm font-mono-code border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]" required />
+          </div>
+          <div>
+            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Gradium Brand Voice Preset</label>
+            <select id="metaVoicePresetSelect" class="w-full px-3 py-2 text-sm font-mono-code border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]">
+              <option value="2rvLkgYrTjtRKncj">Warren (EN-US) — 2rvLkgYrTjtRKncj</option>
+              <option value="So1JQqkLvBzUhTIP">Lydia (EN-GB) — So1JQqkLvBzUhTIP</option>
+              <option value="KWJiFWu2O9nMPYcR">John (EN-US) — KWJiFWu2O9nMPYcR</option>
+              <option value="Bla6SbVMczYnOhfK">Marlowe (EN-US) — Bla6SbVMczYnOhfK</option>
+              <option value="A255XGZGUmCRQF3X">Jasper (EN-GB) — A255XGZGUmCRQF3X</option>
+              <option value="jtEKaLYNn6iif5PR">Sydney (EN-US) — jtEKaLYNn6iif5PR</option>
+              <option value="0fvH6XAKvA748v2v">Tiphaine (FR) — 0fvH6XAKvA748v2v</option>
+              <option value="SKaMrKh4pNVD5dLg">Arne (DE) — SKaMrKh4pNVD5dLg</option>
+              <option value="zQ07ICK7Zqh1EGIq">Sibilia (ES) — zQ07ICK7Zqh1EGIq</option>
+              <option value="Qit9Oc9fEO9yXsVw">Caio (PT-BR) — Qit9Oc9fEO9yXsVw</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Gradium Voice ID (`voice_id`)</label>
+            <input id="metaVoiceIdInput" type="text" placeholder="e.g. 2rvLkgYrTjtRKncj or Bla6SbVMczYnOhfK" class="w-full px-3 py-2 text-sm font-mono-code border border-[#0B0C0E]/20 rounded-lg bg-[#F7F5F0]" required />
           </div>
           <div class="sm:col-span-2">
             <label class="block font-mono-code text-[11px] uppercase text-[#5C6068] mb-1">Brand Positioning Tagline</label>
@@ -353,6 +381,74 @@
           </div>
         </div>
 
+        <!-- Check a Spoken Draft (Gradium STT -> /api/check -> Gradium TTS) -->
+        <div class="card-structural rounded-2xl p-6 space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b border-[#0B0C0E]/10">
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono-code text-[11px] uppercase tracking-wider text-[#FF4F1F] font-semibold">Gradium Brand Voice</span>
+                <span id="gradiumStatusBadge" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#0B0C0E]/15 text-[#0B0C0E]">Voice: 2rvLkgYrTjtRKncj</span>
+              </div>
+              <h3 class="font-semibold text-base text-[#0B0C0E] mt-1">Check a Spoken Draft (`POST /api/voice`)</h3>
+              <p class="text-xs text-[#5C6068] mt-0.5">
+                Record a spoken pitch (push-to-talk, max 30 s / 2 MB) or upload a WAV clip. Qontext transcribes it via Gradium STT, checks violations against your brand's voice rules, and speaks back the review with your brand's Gradium voice.
+              </p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                id="recordVoiceBtn"
+                class="px-4 py-2 rounded-lg bg-[#0B0C0E] hover:bg-[#22252A] text-white font-mono-code text-xs transition flex items-center gap-2 shadow-sm"
+              >
+                <span id="recordVoiceDot" class="w-2.5 h-2.5 rounded-full bg-[#FF4F1F]"></span>
+                <span id="recordVoiceLabel">🎙 Record Spoken Pitch (Max 30s)</span>
+              </button>
+              <label for="voiceAudioFileInput" class="px-3 py-2 rounded-lg border border-[#0B0C0E]/20 hover:border-[#0B0C0E] bg-[#F7F5F0] text-xs font-mono-code cursor-pointer transition">
+                ↑ Upload Audio
+              </label>
+              <input id="voiceAudioFileInput" type="file" accept="audio/*" class="hidden" />
+            </div>
+          </div>
+
+          <div id="voiceFallbackNotice" class="hidden px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-500/40 text-amber-900 text-xs font-mono-code"></div>
+
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input
+              id="voiceFallbackInput"
+              type="text"
+              placeholder="Or type a spoken pitch draft to test voice check &amp; Gradium TTS reply..."
+              class="flex-1 px-3 py-2 text-xs font-mono-code bg-[#F7F5F0] border border-[#0B0C0E]/20 rounded-lg focus:outline-none focus:border-[#FF4F1F]"
+            />
+            <button
+              type="button"
+              id="runVoiceTextFallbackBtn"
+              class="px-3.5 py-2 rounded-lg bg-[#FF4F1F] hover:bg-[#e03e12] text-white font-mono-code text-xs transition"
+            >
+              🔊 Check &amp; Speak Draft
+            </button>
+          </div>
+
+          <div id="voiceDraftResultContainer" class="hidden pt-3 border-t border-[#0B0C0E]/10 space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div class="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#0B0C0E]/15 space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#5C6068] font-semibold">1. Gradium STT Transcript</span>
+                  <button type="button" id="hearTranscriptBtn" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-white border border-[#0B0C0E]/20 hover:border-[#0B0C0E]">🔊 Hear it</button>
+                </div>
+                <p id="voiceTranscriptText" class="text-xs font-mono-code text-[#0B0C0E] leading-relaxed"></p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#0F1115] text-white space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono-code text-[10px] uppercase tracking-wider text-[#FF4F1F] font-semibold">2. Brand Voice Review &amp; Audio Reply</span>
+                  <button type="button" id="hearReplyBtn" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white">🔊 Hear Reply</button>
+                </div>
+                <p id="voiceReplyText" class="text-xs font-mono-code text-gray-200 leading-relaxed"></p>
+              </div>
+            </div>
+            <audio id="voiceAudioPlayer" controls class="hidden w-full h-9"></audio>
+          </div>
+        </div>
+
         <div class="card-structural rounded-2xl p-6 space-y-5">
           <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#0B0C0E]/10">
             <div>
@@ -456,11 +552,16 @@
 
             <!-- Auto-Corrected Output Preview -->
             <div class="p-4 rounded-xl bg-[#141619] text-white space-y-2">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between flex-wrap gap-2">
                 <span class="font-mono-code text-[11px] uppercase tracking-wider text-emerald-400">✓ Suggested On-Brand Fix (`fixed_content`)</span>
-                <button type="button" id="copyFixedContentBtn" class="font-mono-code text-[11px] px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white transition">
-                  Copy Fixed Output
-                </button>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="hearFixedContentBtn" class="font-mono-code text-[11px] px-2.5 py-1 rounded bg-[#FF4F1F] hover:bg-[#e03e12] text-white transition">
+                    🔊 Hear it
+                  </button>
+                  <button type="button" id="copyFixedContentBtn" class="font-mono-code text-[11px] px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white transition">
+                    Copy Fixed Output
+                  </button>
+                </div>
               </div>
               <pre id="checkFixedOutputPre" class="font-mono-code text-xs text-emerald-300 whitespace-pre-wrap overflow-x-auto leading-relaxed"></pre>
             </div>

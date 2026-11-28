@@ -265,7 +265,15 @@
                   <span class="font-mono-code text-[10px] uppercase text-[#FF4F1F]">Voice Pillar</span>
                   <h3 class="font-editorial text-2xl text-[#0B0C0E]">${escapeHtml(item.pillar)}</h3>
                 </div>
-                ${statusBadgeHtml(item.status)}
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-speak-text="${escapeHtml(item.example)}"
+                    class="px-2 py-0.5 rounded text-[11px] font-mono-code bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] transition"
+                    title="Hear this tone-of-voice example with the brand's Gradium voice"
+                  >🔊 Hear it</button>
+                  ${statusBadgeHtml(item.status)}
+                </div>
               </div>
               <p class="text-xs text-[#5C6068] leading-relaxed">${escapeHtml(item.description)}</p>
               <blockquote class="mt-3 p-3 rounded-lg bg-[#F7F5F0] border-l-2 border-[#0B0C0E] text-xs italic text-[#0B0C0E]">
@@ -293,7 +301,15 @@
                   <span class="font-mono-code text-[10px] uppercase px-2 py-0.5 rounded bg-[#F7F5F0] text-[#0B0C0E] border border-[#0B0C0E]/15">${escapeHtml(item.category)}</span>
                   <h3 class="font-semibold text-base text-[#0B0C0E] mt-1.5">${escapeHtml(item.title)}</h3>
                 </div>
-                ${statusBadgeHtml(item.status)}
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-speak-text="${escapeHtml(item.snippet)}"
+                    class="px-2 py-0.5 rounded text-[11px] font-mono-code bg-[#0B0C0E] hover:bg-[#22252A] text-[#F7F5F0] transition"
+                    title="Hear this copy example with the brand's Gradium voice"
+                  >🔊 Hear it</button>
+                  ${statusBadgeHtml(item.status)}
+                </div>
               </div>
               <p class="text-xs text-[#5C6068] mb-3">${escapeHtml(item.description)}</p>
               <pre class="p-3 rounded-lg bg-[#141619] text-emerald-300 font-mono-code text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">${escapeHtml(item.snippet)}</pre>
@@ -403,6 +419,22 @@
     document.getElementById("metaUrlInput").value = brand.url || "";
     document.getElementById("metaTaglineInput").value = brand.tagline || "";
     document.getElementById("metaSummaryInput").value = brand.summary || "";
+    const voiceIdVal = brand.voice_id || "2rvLkgYrTjtRKncj";
+    const metaVoiceIdInput = document.getElementById("metaVoiceIdInput");
+    if (metaVoiceIdInput) metaVoiceIdInput.value = voiceIdVal;
+    const metaVoicePresetSelect = document.getElementById("metaVoicePresetSelect");
+    if (metaVoicePresetSelect) {
+      const hasOption = Array.from(metaVoicePresetSelect.options).some((opt) => opt.value === voiceIdVal);
+      if (hasOption) metaVoicePresetSelect.value = voiceIdVal;
+    }
+    const brandVoiceBadge = document.getElementById("brandVoiceBadge");
+    if (brandVoiceBadge) {
+      brandVoiceBadge.textContent = `🎙 Voice: ${voiceIdVal}`;
+    }
+    const gradiumStatusBadge = document.getElementById("gradiumStatusBadge");
+    if (gradiumStatusBadge) {
+      gradiumStatusBadge.textContent = `Voice: ${voiceIdVal}`;
+    }
 
     // Counts & Proposal Review Banner
     const sections = ["logos", "colors", "typography", "voice", "examples", "rules"];
@@ -569,7 +601,298 @@
     document.getElementById("exportModal").classList.remove("hidden");
   }
 
-  let latestCheckResult = null;
+  let activeAudioElement = null;
+  let mediaRecorder = null;
+  let mediaStream = null;
+  let recordedChunks = [];
+  let recordStopTimer = null;
+  let isRecordingVoice = false;
+
+  function showVoiceNotice(message) {
+    const globalBanner = document.getElementById("globalVoiceNoticeBanner");
+    const globalText = document.getElementById("globalVoiceNoticeText");
+    if (globalBanner && globalText) {
+      if (message) {
+        globalText.textContent = message;
+        globalBanner.classList.remove("hidden");
+      } else {
+        globalText.textContent = "";
+        globalBanner.classList.add("hidden");
+      }
+    }
+    const checkerNotice = document.getElementById("voiceFallbackNotice");
+    if (checkerNotice) {
+      if (message) {
+        checkerNotice.textContent = message;
+        checkerNotice.classList.remove("hidden");
+      } else {
+        checkerNotice.textContent = "";
+        checkerNotice.classList.add("hidden");
+      }
+    }
+  }
+
+  function playBase64WavAudio(base64Audio) {
+    if (!base64Audio) return;
+    const dataUri = `data:audio/wav;base64,${base64Audio}`;
+    const player = document.getElementById("voiceAudioPlayer");
+    if (player) {
+      player.src = dataUri;
+      player.classList.remove("hidden");
+      player.play().catch(() => {});
+      return;
+    }
+    if (activeAudioElement) {
+      try {
+        activeAudioElement.pause();
+      } catch (_) {}
+    }
+    activeAudioElement = new Audio(dataUri);
+    activeAudioElement.play().catch(() => {});
+  }
+
+  async function speakWithBrandVoice(textToSpeak, btnEl = null) {
+    const cleaned = String(textToSpeak || "").trim();
+    if (!cleaned) {
+      showToast("No text to speak");
+      return;
+    }
+    const origLabel = btnEl ? btnEl.textContent : null;
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "🔊 Speaking...";
+    }
+    try {
+      const voiceId = (currentBrand && currentBrand.voice_id) || undefined;
+      const res = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: cleaned, voice_id: voiceId, output_format: "wav" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = typeof data.detail === "string" ? data.detail : "Voice playback failed";
+        showVoiceNotice(msg);
+        showToast(msg);
+        return;
+      }
+      if (data.notice) {
+        showVoiceNotice(data.notice);
+      } else {
+        showVoiceNotice(null);
+      }
+      if (data.audio) {
+        playBase64WavAudio(data.audio);
+        showToast(`Speaking with brand voice (${data.voice_id})`);
+      } else {
+        showToast(data.notice || "Text-only fallback (no audio generated)");
+      }
+    } catch (err) {
+      showVoiceNotice("Network error calling Gradium TTS");
+      showToast("Network error calling Gradium TTS");
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = origLabel;
+      }
+    }
+  }
+
+  function encodeAudioBufferToWavBlob(audioBuffer) {
+    const targetSampleRate = 24000;
+    const channelData = audioBuffer.getChannelData(0);
+    const ratio = audioBuffer.sampleRate / targetSampleRate;
+    const newLength = Math.max(1, Math.round(channelData.length / ratio));
+    const pcm16 = new Int16Array(newLength);
+    for (let i = 0; i < newLength; i++) {
+      const srcIdx = Math.min(channelData.length - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, channelData[srcIdx]));
+      pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    const wavBuffer = new ArrayBuffer(44 + pcm16.length * 2);
+    const view = new DataView(wavBuffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + pcm16.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, targetSampleRate, true);
+    view.setUint32(28, targetSampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, pcm16.length * 2, true);
+    let offset = 44;
+    for (let i = 0; i < pcm16.length; i++, offset += 2) {
+      view.setInt16(offset, pcm16[i], true);
+    }
+    return new Blob([wavBuffer], { type: "audio/wav" });
+  }
+
+  async function convertBlobToWavIfPossible(rawBlob) {
+    if (!rawBlob || rawBlob.type === "audio/wav") return rawBlob;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return rawBlob;
+      const arrayBuf = await rawBlob.arrayBuffer();
+      const ctx = new AudioCtx();
+      const decoded = await ctx.decodeAudioData(arrayBuf);
+      const wavBlob = encodeAudioBufferToWavBlob(decoded);
+      if (ctx.close) await ctx.close();
+      return wavBlob;
+    } catch (_) {
+      return rawBlob;
+    }
+  }
+
+  async function submitSpokenDraftToApi(audioBlob = null, fallbackText = "") {
+    const formData = new FormData();
+    if (audioBlob) {
+      if (audioBlob.size > 2 * 1024 * 1024) {
+        const msg = "Recorded audio exceeds the 2 MB maximum limit.";
+        showVoiceNotice(msg);
+        showToast(msg);
+        return;
+      }
+      formData.append("audio", audioBlob, "spoken_draft.wav");
+    }
+    if (fallbackText && fallbackText.trim()) {
+      formData.append("transcript_fallback", fallbackText.trim());
+    }
+    if (currentBrand && currentBrand.voice_id) {
+      formData.append("voice_id", currentBrand.voice_id);
+    }
+
+    const recordLabel = document.getElementById("recordVoiceLabel");
+    if (recordLabel) recordLabel.textContent = "⏳ Transcribing & Checking...";
+
+    try {
+      const res = await fetch("/api/voice", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = typeof data.detail === "string" ? data.detail : "Voice check failed";
+        showVoiceNotice(msg);
+        showToast(msg);
+        return;
+      }
+
+      if (data.notice) {
+        showVoiceNotice(data.notice);
+      } else {
+        showVoiceNotice(null);
+      }
+
+      const resultContainer = document.getElementById("voiceDraftResultContainer");
+      if (resultContainer) resultContainer.classList.remove("hidden");
+
+      const transcriptEl = document.getElementById("voiceTranscriptText");
+      if (transcriptEl) transcriptEl.textContent = data.transcript || "";
+
+      const replyEl = document.getElementById("voiceReplyText");
+      if (replyEl) replyEl.textContent = data.reply_text || "";
+
+      const checkContentInput = document.getElementById("checkContentInput");
+      if (checkContentInput && data.transcript) {
+        checkContentInput.value = data.transcript;
+      }
+
+      if (data.check) {
+        renderCheckResult(data.check);
+      }
+
+      if (data.audio) {
+        playBase64WavAudio(data.audio);
+      }
+      showToast(
+        data.check && data.check.passed
+          ? "Spoken draft passed all brand voice rules (100/100)"
+          : `Spoken draft checked (${data.check?.counts?.total_violations || 0} violation(s))`
+      );
+    } catch (err) {
+      showVoiceNotice("Network error submitting spoken draft");
+      showToast("Network error submitting spoken draft");
+    } finally {
+      if (recordLabel) recordLabel.textContent = "🎙 Record Spoken Pitch (Max 30s)";
+    }
+  }
+
+  async function toggleVoiceRecording() {
+    const recordBtn = document.getElementById("recordVoiceBtn");
+    const recordLabel = document.getElementById("recordVoiceLabel");
+    const recordDot = document.getElementById("recordVoiceDot");
+
+    if (isRecordingVoice && mediaRecorder) {
+      clearTimeout(recordStopTimer);
+      isRecordingVoice = false;
+      try {
+        mediaRecorder.stop();
+      } catch (_) {}
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      showVoiceNotice("Browser microphone (MediaRecorder) is unavailable here. Use the text input or Upload Audio button.");
+      showToast("Microphone unavailable — use text draft or file upload");
+      return;
+    }
+
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(mediaStream);
+
+      mediaRecorder.addEventListener("dataavailable", (evt) => {
+        if (evt.data && evt.data.size > 0) {
+          recordedChunks.push(evt.data);
+        }
+      });
+
+      mediaRecorder.addEventListener("stop", async () => {
+        isRecordingVoice = false;
+        clearTimeout(recordStopTimer);
+        if (mediaStream) {
+          mediaStream.getTracks().forEach((t) => t.stop());
+          mediaStream = null;
+        }
+        if (recordDot) recordDot.className = "w-2.5 h-2.5 rounded-full bg-[#FF4F1F]";
+        if (recordBtn) recordBtn.classList.remove("bg-rose-700");
+
+        const rawBlob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        const wavBlob = await convertBlobToWavIfPossible(rawBlob);
+        const fallbackInput = document.getElementById("voiceFallbackInput");
+        await submitSpokenDraftToApi(wavBlob, fallbackInput ? fallbackInput.value : "");
+      });
+
+      mediaRecorder.start();
+      isRecordingVoice = true;
+      if (recordLabel) recordLabel.textContent = "⏹ Stop & Check Spoken Pitch (Max 30s)";
+      if (recordDot) recordDot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping";
+      if (recordBtn) recordBtn.classList.add("bg-rose-700");
+
+      // Enforce 30 second maximum recording duration
+      recordStopTimer = setTimeout(() => {
+        if (isRecordingVoice && mediaRecorder) {
+          showToast("Reached 30s recording cap — processing spoken draft...");
+          try {
+            mediaRecorder.stop();
+          } catch (_) {}
+        }
+      }, 30000);
+    } catch (err) {
+      showVoiceNotice("Microphone permission denied or unavailable. Enter your spoken draft in the text field below or upload an audio clip.");
+      showToast("Microphone permission unavailable");
+    }
+  }
 
   function updateExportModalView() {
     if (!exportPayload) return;
@@ -826,6 +1149,27 @@
 
     // Meta Edit Toggle
     const metaForm = document.getElementById("metaEditForm");
+    const metaVoicePresetSelect = document.getElementById("metaVoicePresetSelect");
+    const metaVoiceIdInput = document.getElementById("metaVoiceIdInput");
+    if (metaVoicePresetSelect && metaVoiceIdInput) {
+      metaVoicePresetSelect.addEventListener("change", () => {
+        metaVoiceIdInput.value = metaVoicePresetSelect.value;
+      });
+    }
+    const closeGlobalVoiceNoticeBtn = document.getElementById("closeGlobalVoiceNoticeBtn");
+    if (closeGlobalVoiceNoticeBtn) {
+      closeGlobalVoiceNoticeBtn.addEventListener("click", () => showVoiceNotice(null));
+    }
+    const hearBrandTaglineBtn = document.getElementById("hearBrandTaglineBtn");
+    if (hearBrandTaglineBtn) {
+      hearBrandTaglineBtn.addEventListener("click", () => {
+        const text =
+          (currentBrand && currentBrand.tagline) ||
+          document.getElementById("brandTagline")?.textContent ||
+          "Brand as Software";
+        speakWithBrandVoice(text, hearBrandTaglineBtn);
+      });
+    }
     document.getElementById("editMetaToggleBtn").addEventListener("click", () => {
       metaForm.classList.toggle("hidden");
     });
@@ -839,6 +1183,7 @@
         url: document.getElementById("metaUrlInput").value,
         tagline: document.getElementById("metaTaglineInput").value,
         summary: document.getElementById("metaSummaryInput").value,
+        voice_id: metaVoiceIdInput ? metaVoiceIdInput.value : undefined,
       };
       const res = await fetch("/api/brand/meta", {
         method: "PUT",
@@ -849,7 +1194,7 @@
         const data = await res.json();
         renderBrand(data.brand);
         metaForm.classList.add("hidden");
-        showToast("Saved Brand Profile");
+        showToast("Saved Brand Profile & Gradium Voice");
       }
     });
 
@@ -950,6 +1295,14 @@
         const text = copyBtn.getAttribute("data-copy-text");
         navigator.clipboard?.writeText(text);
         showToast(`Copied ${text}`);
+        return;
+      }
+
+      const speakBtn = e.target.closest("[data-speak-text]");
+      if (speakBtn) {
+        const text = speakBtn.getAttribute("data-speak-text");
+        speakWithBrandVoice(text, speakBtn);
+        return;
       }
     });
 
@@ -1126,6 +1479,62 @@
         const text = document.getElementById("checkFixedOutputPre")?.textContent || "";
         navigator.clipboard?.writeText(text);
         showToast("Copied fixed output to clipboard");
+      });
+    }
+
+    const hearFixedContentBtn = document.getElementById("hearFixedContentBtn");
+    if (hearFixedContentBtn) {
+      hearFixedContentBtn.addEventListener("click", () => {
+        const text = document.getElementById("checkFixedOutputPre")?.textContent || "";
+        speakWithBrandVoice(text, hearFixedContentBtn);
+      });
+    }
+
+    // Gradium Spoken Draft Controls
+    const recordVoiceBtn = document.getElementById("recordVoiceBtn");
+    if (recordVoiceBtn) {
+      recordVoiceBtn.addEventListener("click", () => {
+        toggleVoiceRecording();
+      });
+    }
+
+    const voiceAudioFileInput = document.getElementById("voiceAudioFileInput");
+    if (voiceAudioFileInput) {
+      voiceAudioFileInput.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const fallbackInput = document.getElementById("voiceFallbackInput");
+        await submitSpokenDraftToApi(file, fallbackInput ? fallbackInput.value : "");
+        voiceAudioFileInput.value = "";
+      });
+    }
+
+    const runVoiceTextFallbackBtn = document.getElementById("runVoiceTextFallbackBtn");
+    if (runVoiceTextFallbackBtn) {
+      runVoiceTextFallbackBtn.addEventListener("click", async () => {
+        const fallbackInput = document.getElementById("voiceFallbackInput");
+        const textVal = (fallbackInput && fallbackInput.value) || (checkContentInput && checkContentInput.value) || "";
+        if (!textVal.trim()) {
+          showToast("Enter a pitch draft or record audio first");
+          return;
+        }
+        await submitSpokenDraftToApi(null, textVal.trim());
+      });
+    }
+
+    const hearTranscriptBtn = document.getElementById("hearTranscriptBtn");
+    if (hearTranscriptBtn) {
+      hearTranscriptBtn.addEventListener("click", () => {
+        const text = document.getElementById("voiceTranscriptText")?.textContent || "";
+        speakWithBrandVoice(text, hearTranscriptBtn);
+      });
+    }
+
+    const hearReplyBtn = document.getElementById("hearReplyBtn");
+    if (hearReplyBtn) {
+      hearReplyBtn.addEventListener("click", () => {
+        const text = document.getElementById("voiceReplyText")?.textContent || "";
+        speakWithBrandVoice(text, hearReplyBtn);
       });
     }
   }

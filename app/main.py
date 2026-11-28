@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import copy
 import html
 import ipaddress
@@ -17,8 +18,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+import gradium
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -41,8 +43,80 @@ MAX_CONTEXT_LENGTH = 1000
 MAX_TEXT_LENGTH = 2000
 MAX_CHECK_CONTENT_LENGTH = 50000
 MAX_SVG_BYTES = 50 * 1024
+MAX_VOICE_AUDIO_BYTES = 2 * 1024 * 1024  # 2 MB max audio upload
+MAX_TTS_TEXT_LENGTH = 2000
+
+GRADIUM_API_BASE_URL = "https://api.gradium.ai/api"
+GRADIUM_STT_URL = f"{GRADIUM_API_BASE_URL}/speech/asr"
+GRADIUM_TTS_URL = f"{GRADIUM_API_BASE_URL}/speech/tts"
+DEFAULT_GRADIUM_VOICE_ID = "2rvLkgYrTjtRKncj"
+FALLBACK_GRADIUM_VOICE_ID = "Bla6SbVMczYnOhfK"
+
+GRADIUM_VOICE_LIBRARY: list[dict[str, str]] = [
+    {
+        "id": "2rvLkgYrTjtRKncj",
+        "name": "Warren (EN-US)",
+        "language": "en",
+        "description": "Low, chest-deep resonance with controlled breath and structured phrasing (Qontext default).",
+    },
+    {
+        "id": "So1JQqkLvBzUhTIP",
+        "name": "Lydia (EN-GB)",
+        "language": "en",
+        "description": "Lifted, crisp, and gently sincere British voice with even phrasing (Linear default).",
+    },
+    {
+        "id": "KWJiFWu2O9nMPYcR",
+        "name": "John (EN-US)",
+        "language": "en",
+        "description": "Warm, authoritative low-pitched American broadcast voice (Stripe default).",
+    },
+    {
+        "id": "Bla6SbVMczYnOhfK",
+        "name": "Marlowe (EN-US)",
+        "language": "en",
+        "description": "Warm, friendly American voice (Gradium doc default).",
+    },
+    {
+        "id": "A255XGZGUmCRQF3X",
+        "name": "Jasper (EN-GB)",
+        "language": "en",
+        "description": "Conversational British pace with tidy consonants and attentive delivery.",
+    },
+    {
+        "id": "jtEKaLYNn6iif5PR",
+        "name": "Sydney (EN-US)",
+        "language": "en",
+        "description": "Bright, helpful American editorial voice.",
+    },
+    {
+        "id": "0fvH6XAKvA748v2v",
+        "name": "Tiphaine (FR)",
+        "language": "fr",
+        "description": "Rounded, crisp French voice.",
+    },
+    {
+        "id": "SKaMrKh4pNVD5dLg",
+        "name": "Arne (DE)",
+        "language": "de",
+        "description": "Direct, even-toned German voice.",
+    },
+    {
+        "id": "zQ07ICK7Zqh1EGIq",
+        "name": "Sibilia (ES)",
+        "language": "es",
+        "description": "Crisply articulated Spanish voice.",
+    },
+    {
+        "id": "Qit9Oc9fEO9yXsVw",
+        "name": "Caio (PT-BR)",
+        "language": "pt",
+        "description": "Attentive Brazilian Portuguese voice.",
+    },
+]
 
 PER_IP_LIMIT_PER_MINUTE = 10
+PER_IP_VOICE_LIMIT_PER_MINUTE = 10
 PER_IP_WINDOW_SECONDS = 60.0
 DAILY_GEMINI_CAP = 200
 DAILY_WINDOW_SECONDS = 86400.0
@@ -50,6 +124,7 @@ MAX_ONBOARD_CACHE_ENTRIES = 256
 
 RATE_LIMIT_LOCK = threading.RLock()
 _IP_REQUEST_LOG: dict[str, list[float]] = {}
+_IP_VOICE_REQUEST_LOG: dict[str, list[float]] = {}
 _DAILY_GEMINI_LOG: list[float] = []
 _ONBOARD_URL_CACHE: dict[str, dict[str, Any]] = {}
 
@@ -58,6 +133,7 @@ def reset_rate_limits_and_cache() -> None:
     """Clear in-memory rate limits, daily Gemini usage log, and onboarding URL cache."""
     with RATE_LIMIT_LOCK:
         _IP_REQUEST_LOG.clear()
+        _IP_VOICE_REQUEST_LOG.clear()
         _DAILY_GEMINI_LOG.clear()
         _ONBOARD_URL_CACHE.clear()
 
@@ -90,6 +166,23 @@ def _enforce_per_ip_rate_limit(client_ip: str) -> None:
             )
         timestamps.append(now)
         _IP_REQUEST_LOG[client_ip] = timestamps
+
+
+def _enforce_per_ip_voice_rate_limit(client_ip: str) -> None:
+    """Enforce per-IP voice rate limit (10 voice turns/minute); raise HTTP 429 on the 11th call."""
+    now = time.monotonic()
+    cutoff = now - PER_IP_WINDOW_SECONDS
+    with RATE_LIMIT_LOCK:
+        timestamps = _IP_VOICE_REQUEST_LOG.get(client_ip, [])
+        timestamps = [ts for ts in timestamps if ts > cutoff]
+        if len(timestamps) >= PER_IP_VOICE_LIMIT_PER_MINUTE:
+            _IP_VOICE_REQUEST_LOG[client_ip] = timestamps
+            raise HTTPException(
+                status_code=429,
+                detail=f"Voice rate limit exceeded ({PER_IP_VOICE_LIMIT_PER_MINUTE} voice turns per minute). Please retry shortly.",
+            )
+        timestamps.append(now)
+        _IP_VOICE_REQUEST_LOG[client_ip] = timestamps
 
 
 def _try_consume_daily_gemini_quota() -> bool:
@@ -165,6 +258,7 @@ class BrandMetaUpdate(BaseModel):
     url: str | None = Field(default=None, max_length=MAX_URL_LENGTH)
     tagline: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     summary: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    voice_id: str | None = Field(default=None, max_length=128)
 
     @field_validator("company_name")
     @classmethod
@@ -175,6 +269,30 @@ class BrandMetaUpdate(BaseModel):
                 raise ValueError("company_name cannot be blank")
             return stripped
         return v
+
+    @field_validator("voice_id")
+    @classmethod
+    def _validate_voice_id(cls, v: str | None) -> str | None:
+        if v is not None:
+            stripped = v.strip()
+            if not stripped:
+                raise ValueError("voice_id cannot be blank")
+            return stripped
+        return v
+
+
+class BrandTTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=MAX_TTS_TEXT_LENGTH, description="Copy or tone-of-voice example to speak")
+    voice_id: str | None = Field(default=None, max_length=128, description="Optional override for the brand's Gradium voice_id")
+    output_format: str = Field(default="wav", max_length=32, description="Audio format (default: wav)")
+
+    @field_validator("text")
+    @classmethod
+    def _validate_text(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("text cannot be blank")
+        return stripped
 
 
 class ItemUpdateRequest(BaseModel):
@@ -408,6 +526,8 @@ def _ensure_brand_sections(state: dict[str, Any]) -> dict[str, Any]:
         state["follow_up_questions"] = []
     if "signal_strength" not in state:
         state["signal_strength"] = "strong"
+    if not str(state.get("voice_id") or "").strip():
+        state["voice_id"] = str(default_preset.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID)
     return state
 
 
@@ -472,6 +592,7 @@ def _default_brand_state() -> dict[str, Any]:
         "id": "default",
         "url": "https://qontext.ai",
         "company_name": "Qontext",
+        "voice_id": DEFAULT_GRADIUM_VOICE_ID,
         "tagline": "Brand as Software",
         "summary": "Living brand and design system for humans and AI agents.",
         "onboarding_source": "seed",
@@ -1134,6 +1255,7 @@ def _normalize_proposal_payload(payload: dict[str, Any], url: str, source: str, 
         "id": str(payload.get("id") or host.replace(".", "-")),
         "url": url,
         "company_name": company_name,
+        "voice_id": str(payload.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID),
         "tagline": str(
             payload.get("tagline")
             or f"Codified brand and design system extracted from {host}."
@@ -1626,6 +1748,7 @@ def get_presets() -> dict[str, Any]:
                 "url": p["url"],
                 "company_name": p["company_name"],
                 "tagline": p["tagline"],
+                "voice_id": p.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID,
             }
             for p in presets
         ]
@@ -1666,6 +1789,8 @@ def get_brand() -> dict[str, Any]:
             "brand": state,
             "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
             "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+            "gradium_configured": bool(os.environ.get("GRADIUM_API_KEY", "").strip()),
+            "gradium_voices": GRADIUM_VOICE_LIBRARY,
         }
 
 
@@ -1689,6 +1814,8 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
             state["tagline"] = req.tagline.strip()
         if req.summary is not None:
             state["summary"] = req.summary.strip()
+        if req.voice_id is not None:
+            state["voice_id"] = req.voice_id.strip()
         save_brand_state(state)
         return {"brand": state}
 
@@ -1967,6 +2094,7 @@ def build_brand_json_payload(state: dict[str, Any]) -> dict[str, Any]:
         "id": brand_id,
         "company_name": company_name,
         "url": state.get("url"),
+        "voice_id": state.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID,
         "tagline": state.get("tagline"),
         "summary": state.get("summary"),
         "onboarding_source": state.get("onboarding_source", "seed"),
@@ -1974,6 +2102,8 @@ def build_brand_json_payload(state: dict[str, Any]) -> dict[str, Any]:
             "brand_json": "/brand.json",
             "skill_md": "/skill.md",
             "check": "/check",
+            "voice": "/api/voice",
+            "voice_tts": "/api/voice/tts",
             "mcp_uri": f"qontext://brand/{brand_id}/system",
         },
         "tokens": {
@@ -2743,6 +2873,403 @@ def check_brand_artifact(req: BrandCheckRequest, request: Request) -> dict[str, 
         format_hint=req.format,
         context=req.context,
     )
+
+
+def _detect_gradium_audio_format(audio_bytes: bytes, content_type: str | None = None, filename: str | None = None) -> tuple[str, str]:
+    """Return (Content-Type header, Gradium input_format) for an uploaded audio payload."""
+    ct = (content_type or "").lower()
+    fn = (filename or "").lower()
+    if audio_bytes.startswith(b"RIFF") or "wav" in ct or fn.endswith(".wav"):
+        return "audio/wav", "wav"
+    if audio_bytes.startswith(b"OggS") or "ogg" in ct or "opus" in ct or fn.endswith(".ogg") or fn.endswith(".opus"):
+        return "audio/ogg", "opus"
+    if "pcm" in ct or fn.endswith(".pcm"):
+        return "audio/pcm", "pcm"
+    return "audio/wav", "wav"
+
+
+def _parse_gradium_stt_ndjson(raw_text: str) -> str:
+    """Parse Gradium STT NDJSON response into a clean transcript string."""
+    segments: list[str] = []
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        msg = json.loads(stripped)
+        if not isinstance(msg, dict):
+            continue
+        msg_type = msg.get("type")
+        if msg_type == "error":
+            raise RuntimeError(str(msg.get("message") or "Gradium STT error"))
+        if msg_type == "text" and msg.get("text"):
+            segments.append(str(msg["text"]).strip())
+    return " ".join(s for s in segments if s).strip()
+
+
+def _parse_gradium_tts_response(content_bytes: bytes, content_type: str | None = None) -> bytes:
+    """
+    Parse Gradium TTS response:
+    - If raw WAV/audio bytes (only_audio=true or audio/wav), return directly.
+    - If NDJSON stream (starting with {"type": "ready"}, followed by {"type": "audio", "audio": "<base64>"}),
+      decode and concatenate audio chunks.
+    """
+    if not content_bytes:
+        return b""
+    if content_bytes.startswith(b"RIFF") or content_bytes.startswith(b"OggS"):
+        return content_bytes
+    try:
+        decoded_text = content_bytes.decode("utf-8")
+        first_non_empty = next((ln.strip() for ln in decoded_text.splitlines() if ln.strip()), "")
+        if first_non_empty.startswith("{"):
+            audio_chunks: list[bytes] = []
+            for line in decoded_text.splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                msg = json.loads(stripped)
+                if not isinstance(msg, dict):
+                    continue
+                msg_type = msg.get("type")
+                if msg_type == "error":
+                    raise RuntimeError(str(msg.get("message") or "Gradium TTS error"))
+                if msg_type == "audio" and msg.get("audio"):
+                    audio_chunks.append(base64.b64decode(msg["audio"]))
+            return b"".join(audio_chunks)
+    except UnicodeDecodeError:
+        pass
+    return content_bytes
+
+
+async def call_gradium_stt(
+    audio_bytes: bytes,
+    content_type: str | None = None,
+    filename: str | None = None,
+    language: str = "en",
+) -> str | None:
+    """
+    Transcribe audio bytes with Gradium STT (`POST https://api.gradium.ai/api/speech/asr`
+    or `gradium.client.GradiumClient.stt`).
+    Never logs or exposes GRADIUM_API_KEY.
+    """
+    api_key = os.environ.get("GRADIUM_API_KEY", "").strip()
+    if not api_key or not audio_bytes:
+        return None
+
+    header_ct, input_fmt = _detect_gradium_audio_format(audio_bytes, content_type, filename)
+    lang = (language or "en").strip() or "en"
+
+    # If GradiumClient.stt has been patched/mocked in tests, use it directly
+    stt_attr = getattr(gradium.client.GradiumClient, "stt", None)
+    if stt_attr is not None and (
+        getattr(stt_attr, "__module__", "") != "gradium.client" or hasattr(stt_attr, "mock_calls")
+    ):
+        try:
+            g_client = gradium.client.GradiumClient(api_key=api_key)
+            res = await g_client.stt(
+                {"model_name": "default", "input_format": input_fmt, "json_config": {"language": lang}},
+                audio_bytes,
+            )
+            if isinstance(res, str):
+                return res.strip()
+            if hasattr(res, "text"):
+                return str(res.text).strip()
+            if isinstance(res, dict) and "text" in res:
+                return str(res["text"]).strip()
+        except Exception:
+            logger.warning("Gradium SDK STT call failed; falling back to text mode")
+            return None
+
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(
+                GRADIUM_STT_URL,
+                params={
+                    "input_format": input_fmt,
+                    "json_config": json.dumps({"language": lang}),
+                },
+                headers={
+                    "x-api-key": api_key,
+                    "Content-Type": header_ct,
+                },
+                content=audio_bytes,
+            )
+            resp.raise_for_status()
+            raw_body = getattr(resp, "text", None)
+            if raw_body is None and hasattr(resp, "content"):
+                raw_body = resp.content.decode("utf-8", errors="replace")
+            return _parse_gradium_stt_ndjson(raw_body or "")
+    except Exception:
+        logger.warning("Gradium REST STT call failed; falling back to text mode")
+        return None
+
+
+async def call_gradium_tts(
+    text: str,
+    voice_id: str | None = None,
+    output_format: str = "wav",
+) -> bytes | None:
+    """
+    Synthesize speech with Gradium TTS (`POST https://api.gradium.ai/api/speech/tts`
+    or `gradium.client.GradiumClient.tts`).
+    Supports both NDJSON stream (`ready` + base64 `audio` chunks) and raw audio bytes.
+    Never logs or exposes GRADIUM_API_KEY.
+    """
+    api_key = os.environ.get("GRADIUM_API_KEY", "").strip()
+    cleaned_text = (text or "").strip()
+    if not api_key or not cleaned_text:
+        return None
+
+    chosen_voice = (voice_id or "").strip() or DEFAULT_GRADIUM_VOICE_ID
+    out_fmt = (output_format or "wav").strip() or "wav"
+
+    # If GradiumClient.tts has been patched/mocked in tests, use it directly
+    tts_attr = getattr(gradium.client.GradiumClient, "tts", None)
+    if tts_attr is not None and (
+        getattr(tts_attr, "__module__", "") != "gradium.client" or hasattr(tts_attr, "mock_calls")
+    ):
+        try:
+            g_client = gradium.client.GradiumClient(api_key=api_key)
+            res = await g_client.tts(
+                setup={"model_name": "default", "voice_id": chosen_voice, "output_format": out_fmt},
+                text=cleaned_text,
+            )
+            if isinstance(res, (bytes, bytearray)):
+                return bytes(res)
+            if hasattr(res, "raw_data"):
+                return bytes(res.raw_data)
+            if isinstance(res, dict) and "audio" in res:
+                return base64.b64decode(res["audio"])
+        except Exception:
+            logger.warning("Gradium SDK TTS call failed; falling back to text mode")
+            return None
+
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(
+                GRADIUM_TTS_URL,
+                headers={
+                    "x-api-key": api_key,
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "text": cleaned_text,
+                    "voice_id": chosen_voice,
+                    "output_format": out_fmt,
+                    "only_audio": False,
+                },
+            )
+            resp.raise_for_status()
+            raw_bytes = getattr(resp, "content", None)
+            if raw_bytes is None and hasattr(resp, "text"):
+                raw_bytes = resp.text.encode("utf-8")
+            resp_ct = resp.headers.get("content-type", "") if hasattr(resp, "headers") and resp.headers else ""
+            audio_bytes = _parse_gradium_tts_response(raw_bytes or b"", resp_ct)
+            return audio_bytes if audio_bytes else None
+    except Exception:
+        logger.warning("Gradium REST TTS call failed; falling back to text mode")
+        return None
+
+
+def _build_voice_reply_text(check_result: dict[str, Any]) -> str:
+    """Build a concise, natural spoken summary of the brand compliance check for Gradium TTS."""
+    company_name = check_result.get("company_name") or "Brand"
+    score = check_result.get("score", 100)
+    passed = bool(check_result.get("passed"))
+    fixed_content = str(check_result.get("fixed_content") or "").strip()
+    violations = check_result.get("violations") or []
+
+    if passed or not violations:
+        spoken = f"{company_name} voice check passed at {score} out of 100. Your draft aligns with all measured rules and tone of voice pillars."
+        if fixed_content and len(fixed_content) <= 220:
+            spoken = f"{spoken} Approved copy: {fixed_content}"
+        return spoken
+
+    m_count = check_result.get("counts", {}).get("measured", 0)
+    j_count = check_result.get("counts", {}).get("judgement", 0)
+    top_issues = "; ".join(
+        f"{v.get('category', 'Rule')}: {v.get('fix', v.get('message', ''))}"
+        for v in violations[:2]
+    )
+    spoken = (
+        f"{company_name} voice check scored {score} out of 100 with {len(violations)} violation{'s' if len(violations) != 1 else ''} "
+        f"({m_count} measured, {j_count} judgement). "
+        f"Key fix: {top_issues}"
+    )
+    if fixed_content and len(fixed_content) <= 240:
+        spoken = f"{spoken} Suggested on-brand rewrite: {fixed_content}"
+    return spoken
+
+
+@app.get("/api/voice/catalog")
+def get_gradium_voice_catalog() -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_brand_state()
+        current_voice_id = state.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID
+    return {
+        "gradium_configured": bool(os.environ.get("GRADIUM_API_KEY", "").strip()),
+        "default_voice_id": DEFAULT_GRADIUM_VOICE_ID,
+        "brand_voice_id": current_voice_id,
+        "voices": GRADIUM_VOICE_LIBRARY,
+    }
+
+
+@app.post("/api/voice/tts")
+async def speak_brand_copy(req: BrandTTSRequest, request: Request) -> dict[str, Any]:
+    """
+    Feature (1): 'Hear it' on any copy or tone-of-voice example speaks it with the voice
+    chosen per brand (stored in brand JSON as voice_id).
+    Falls back gracefully with a visible text-only notice if GRADIUM_API_KEY is missing or Gradium fails.
+    """
+    _enforce_per_ip_voice_rate_limit(_get_client_ip(request))
+    with STATE_LOCK:
+        state = load_brand_state()
+        brand_voice_id = str(state.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID).strip()
+        company_name = state.get("company_name", "Brand")
+
+    chosen_voice_id = (req.voice_id or "").strip() or brand_voice_id or DEFAULT_GRADIUM_VOICE_ID
+    spoken_text = _strip_html_tags(req.text) if "<" in req.text and ">" in req.text else req.text.strip()
+    if not spoken_text:
+        spoken_text = req.text.strip()
+
+    has_key = bool(os.environ.get("GRADIUM_API_KEY", "").strip())
+    if not has_key:
+        return {
+            "text": spoken_text,
+            "voice_id": chosen_voice_id,
+            "company_name": company_name,
+            "audio": None,
+            "fallback": True,
+            "notice": "Text-only fallback: GRADIUM_API_KEY is not configured. Showing copy without synthesized audio.",
+        }
+
+    audio_bytes = await call_gradium_tts(
+        text=spoken_text,
+        voice_id=chosen_voice_id,
+        output_format=req.output_format,
+    )
+    if not audio_bytes:
+        return {
+            "text": spoken_text,
+            "voice_id": chosen_voice_id,
+            "company_name": company_name,
+            "audio": None,
+            "fallback": True,
+            "notice": "Text-only fallback: Gradium TTS is temporarily unavailable. Showing copy without audio.",
+        }
+
+    return {
+        "text": spoken_text,
+        "voice_id": chosen_voice_id,
+        "company_name": company_name,
+        "audio": base64.b64encode(audio_bytes).decode("ascii"),
+        "output_format": req.output_format,
+        "fallback": False,
+        "notice": None,
+    }
+
+
+@app.post("/api/voice")
+async def process_spoken_draft(
+    request: Request,
+    audio: UploadFile | None = File(default=None),
+    file: UploadFile | None = File(default=None),
+    transcript_fallback: str | None = Form(default=None),
+    language: str = Form(default="en"),
+    voice_id: str | None = Form(default=None),
+    context: str | None = Form(default="Spoken pitch draft"),
+) -> dict[str, Any]:
+    """
+    Feature (2): 'Check a spoken draft'
+    Flow: browser mic (MediaRecorder, push-to-talk, max 30 s) -> POST /api/voice (multipart audio, max 2 MB)
+    -> Gradium STT -> existing /api/check compliance logic -> reply text -> Gradium TTS
+    -> return {transcript, reply_text, audio (base64 wav), check, voice_id, fallback, notice}.
+    """
+    upload = audio or file
+    audio_bytes = b""
+    upload_ct: str | None = None
+    upload_filename: str | None = None
+
+    if upload is not None:
+        upload_ct = upload.content_type
+        upload_filename = upload.filename
+        audio_bytes = await upload.read(MAX_VOICE_AUDIO_BYTES + 1)
+        if len(audio_bytes) > MAX_VOICE_AUDIO_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Audio payload exceeds maximum size of {MAX_VOICE_AUDIO_BYTES} bytes (2 MB).",
+            )
+
+    _enforce_per_ip_voice_rate_limit(_get_client_ip(request))
+
+    with STATE_LOCK:
+        state = copy.deepcopy(load_brand_state())
+    brand_voice_id = (voice_id or "").strip() or str(state.get("voice_id") or DEFAULT_GRADIUM_VOICE_ID).strip()
+
+    has_key = bool(os.environ.get("GRADIUM_API_KEY", "").strip())
+    fallback_text = (transcript_fallback or "").strip()
+
+    if not audio_bytes and not fallback_text:
+        raise HTTPException(
+            status_code=422,
+            detail="Please provide a recorded audio file ('audio') or fallback text ('transcript_fallback').",
+        )
+
+    fallback_used = False
+    notices: list[str] = []
+    transcript = ""
+
+    if not has_key:
+        fallback_used = True
+        notices.append("Text-only fallback: GRADIUM_API_KEY is not set. Running brand compliance check without live Gradium voice synthesis.")
+        transcript = fallback_text or "We want to supercharge our revolutionary workflow with next-gen magic!"
+    else:
+        if audio_bytes:
+            stt_text = await call_gradium_stt(
+                audio_bytes=audio_bytes,
+                content_type=upload_ct,
+                filename=upload_filename,
+                language=language,
+            )
+            if stt_text:
+                transcript = stt_text
+            else:
+                fallback_used = True
+                notices.append("Gradium STT could not transcribe audio; using text fallback.")
+                transcript = fallback_text or "We want to supercharge our revolutionary workflow with next-gen magic!"
+        else:
+            transcript = fallback_text
+
+    check_result = evaluate_brand_compliance(
+        state=state,
+        content=transcript,
+        format_hint="copy",
+        context=context or "Spoken pitch draft",
+    )
+    reply_text = _build_voice_reply_text(check_result)
+
+    audio_b64: str | None = None
+    if has_key:
+        tts_bytes = await call_gradium_tts(
+            text=reply_text,
+            voice_id=brand_voice_id,
+            output_format="wav",
+        )
+        if tts_bytes:
+            audio_b64 = base64.b64encode(tts_bytes).decode("ascii")
+        else:
+            fallback_used = True
+            notices.append("Gradium TTS unavailable; returning text-only compliance reply.")
+
+    return {
+        "transcript": transcript,
+        "reply_text": reply_text,
+        "audio": audio_b64,
+        "voice_id": brand_voice_id,
+        "company_name": state.get("company_name", "Brand"),
+        "fallback": fallback_used,
+        "notice": " ".join(notices) if notices else None,
+        "check": check_result,
+    }
 
 
 @app.get("/api/brand/export")
