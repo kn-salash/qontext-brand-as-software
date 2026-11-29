@@ -127,6 +127,8 @@ DAILY_GEMINI_CAP = 200
 DAILY_WINDOW_SECONDS = 86400.0
 MAX_ONBOARD_CACHE_ENTRIES = 256
 GEMINI_TIMEOUT_SECONDS = 10.0
+# URL onboarding sends a large prompt (site signals + Tavily web context) and needs longer than the 10 s demo cap.
+GEMINI_ONBOARD_TIMEOUT_SECONDS = float(os.environ.get("GEMINI_ONBOARD_TIMEOUT_SECONDS", "45"))
 
 RATE_LIMIT_LOCK = threading.RLock()
 _IP_REQUEST_LOG: dict[str, list[float]] = {}
@@ -2991,7 +2993,7 @@ def call_gemini_for_onboarding(
 
     http_status: int | None = None
     try:
-        with httpx.Client(timeout=GEMINI_TIMEOUT_SECONDS) as client:
+        with httpx.Client(timeout=GEMINI_ONBOARD_TIMEOUT_SECONDS) as client:
             resp = client.post(
                 endpoint,
                 headers={
