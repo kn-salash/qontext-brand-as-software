@@ -21,6 +21,7 @@ The app was built from scratch during the hackathon by **Gemini CLI agents** (co
   - Live onboarding synthesis: website signals to candidate brand items, follow-up refinement, agent-guidance enhancement, Gemini-assisted judgement calls in the checker and the launch-post demo. Model set via `GEMINI_MODEL` (default `gemini-3.8-flash`), called over the Gemini REST API with a 10 s timeout, a daily call cap, per-IP rate limits and a deterministic heuristic fallback (the UI labels `SOURCE: GEMINI` vs `SOURCE: HEURISTIC` truthfully).
   - Gemini CLI agents built the application itself (see above).
 - **Gradium**: brand voice. Per-brand `voice_id`, TTS ("Hear it") and STT ("Check a spoken draft") via `/api/voice`, `/api/voice/tts`, `/api/voice/catalog` (`gradium==0.6.5`). Falls back to text-only when `GRADIUM_API_KEY` is not set.
+- **Tavily**: web research during onboarding. Before Gemini drafts the brand, `research_company_with_tavily()` asks Tavily's search API what the web says about the company (positioning, tagline, tone) and adds up to 5 sources to the signals Gemini sees, shown as the live step "Researching the web (Tavily)". Off when `TAVILY_API_KEY` is not set.
 
 ## Tech stack
 
@@ -42,6 +43,7 @@ pip install -r requirements.txt
 export GEMINI_API_KEY="your-api-key"
 export GEMINI_MODEL="gemini-3.8-flash"
 export GRADIUM_API_KEY="your-gradium-api-key"
+export TAVILY_API_KEY="your-tavily-api-key"   # optional: web research during onboarding
 uvicorn app.main:app --port 8000
 ```
 
@@ -119,7 +121,7 @@ Hardening done during the hackathon (see commit history):
 python -m pytest -q
 ```
 
-65 tests, all passing (about 22 s, no API keys needed; Gemini and Gradium are mocked). They cover SSRF, the SVG sanitizer, concurrency, rate limits and a `node --check` syntax test for the frontend JS (needs Node on PATH).
+68 tests, all passing (about 11-22 s, no API keys needed; Gemini, Gradium and Tavily are mocked). They cover SSRF, the SVG sanitizer, concurrency, rate limits and a `node --check` syntax test for the frontend JS (needs Node on PATH).
 
 ---
 

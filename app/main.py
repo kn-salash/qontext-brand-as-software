@@ -3424,6 +3424,42 @@ def update_brand_meta(req: BrandMetaUpdate) -> dict[str, Any]:
         }
 
 
+def research_company_with_tavily(url: str, max_results: int = 5) -> dict[str, Any] | None:
+    """Web research on the target company via Tavily (partner tech). Returns None when TAVILY_API_KEY is unset or the call fails.
+
+    The result is attached to the onboarding signals as `web_context`, so Gemini sees what the web says about the brand
+    (positioning, tagline, press tone) in addition to the site's own HTML.
+    """
+    api_key = os.environ.get("TAVILY_API_KEY", "").strip()
+    if not api_key:
+        return None
+    import urllib.request as _ur
+    from urllib.parse import urlparse as _up
+    domain = (_up(url).hostname or url).removeprefix("www.")
+    payload = {
+        "query": f"{domain} brand positioning tagline tone of voice design",
+        "search_depth": "basic",
+        "max_results": max_results,
+        "include_answer": True,
+    }
+    req = _ur.Request(
+        "https://api.tavily.com/search",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        method="POST",
+    )
+    try:
+        with _ur.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    sources = [
+        {"title": str(r.get("title", ""))[:160], "url": str(r.get("url", ""))[:300], "snippet": str(r.get("content", ""))[:500]}
+        for r in (data.get("results") or [])[:max_results]
+    ]
+    return {"provider": "tavily", "answer": str(data.get("answer") or "")[:800], "sources": sources}
+
+
 def _iter_onboarding_pipeline(
     req: OnboardRequest,
     normalized_url: str,
@@ -3510,6 +3546,13 @@ def _iter_onboarding_pipeline(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+        web_context = research_company_with_tavily(normalized_url) if req.fetch_live else None
+        if web_context is not None:
+            signals["web_context"] = web_context
+            yield _record_step(
+                "web_research",
+                f"Researching the web (Tavily) -> Found {len(web_context['sources'])} sources about the brand",
+            )
         signal_strength, heuristic_questions = evaluate_signal_strength(signals)
 
         # Build heuristic reference so we know candidate counts even when live fetch wasn't used
