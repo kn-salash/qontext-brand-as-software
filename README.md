@@ -1,5 +1,129 @@
 # Qontext: Brand as Software
 
+> Submission for the **"Brand as Software"** track by **Qontext**.
+> Built at **Big Berlin Hack, 28-29 Nov 2026**, team **Maestro**.
+
+**Live demo:** https://necessarily-stated-carefully-mixed.trycloudflare.com (temporary Cloudflare tunnel)
+
+Demo video: VIDEO_LINK_PLACEHOLDER
+
+## Pitch
+
+Brand guidelines live in PDFs that no agent reads, so every AI-generated post, page and pitch drifts off-brand. Qontext turns a brand into software: point it at a company URL and Gemini drafts the brand system (colours, typography, tone of voice, examples, do/don't rules), a one-question-at-a-time taste check lets a human confirm it in under a minute, and every item carries explicit guidance for agents. The result is served to coding and copywriting agents over MCP, `brand.json` and a downloadable `skill.md`, and enforced by a compliance checker that separates measured rule violations (auto-fixable) from judgement calls (routed to a person when confidence is low). Gradium gives the brand a voice: hear on-brand copy spoken, or speak a draft and get a spoken compliance review.
+
+## How it was built
+
+The app was built from scratch during the hackathon by **Gemini CLI agents** (commits authored as `Gemini CLI (gemini-4-argon)`) picking work cards (`QONTEXT-1` ... `QONTEXT-22`) from a **Queueboard** queue, following the build rules in [`GEMINI.md`](GEMINI.md). **Claude** designed the brief and the work cards, and reviewed and tested each delivery (several cards, e.g. QONTEXT-8/9/21, are security fixes raised in review). The full git history is kept as proof: it starts on 2026-11-28 with the brief and README.
+
+## Partner technologies
+
+- **Google DeepMind Gemini**
+  - Live onboarding synthesis: website signals to candidate brand items, follow-up refinement, agent-guidance enhancement, Gemini-assisted judgement calls in the checker and the launch-post demo. Model set via `GEMINI_MODEL` (default `gemini-3.8-flash`), called over the Gemini REST API with a 10 s timeout, a daily call cap, per-IP rate limits and a deterministic heuristic fallback (the UI labels `SOURCE: GEMINI` vs `SOURCE: HEURISTIC` truthfully).
+  - Gemini CLI agents built the application itself (see above).
+- **Gradium**: brand voice. Per-brand `voice_id`, TTS ("Hear it") and STT ("Check a spoken draft") via `/api/voice`, `/api/voice/tts`, `/api/voice/catalog` (`gradium==0.6.5`). Falls back to text-only when `GRADIUM_API_KEY` is not set.
+
+## Tech stack
+
+- Python, **FastAPI** 0.115, **Uvicorn** 0.34, **Pydantic** 2.10 (strict request models, `extra="forbid"`)
+- **httpx** 0.28 (website fetching with SSRF guards and IP pinning; Gemini REST calls)
+- **gradium** 0.6.5 (TTS/STT), **python-multipart** (audio upload), **defusedxml** 0.7.1 (SVG allowlist sanitizer)
+- Frontend: single-page vanilla HTML/CSS/JS (`app/static/`), no build step
+- Persistence: JSON brand state with atomic writes (`app/state/brand_state.json`), SQLite WAL store for cross-worker rate limits
+- Tests: **pytest** 8.3 with FastAPI `TestClient`
+
+## Setup & installation
+
+```bash
+git clone https://github.com/kn-salash/qontext-brand-as-software.git
+cd qontext-brand-as-software
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+# Optional (the app runs without them, using heuristics and text-only voice):
+export GEMINI_API_KEY="your-api-key"
+export GEMINI_MODEL="gemini-3.8-flash"
+export GRADIUM_API_KEY="your-gradium-api-key"
+uvicorn app.main:app --port 8000
+```
+
+Open http://localhost:8000.
+
+## API reference
+
+All routes are defined in `app/main.py`. Aliases are listed together.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/` | Brand Home single-page app |
+| GET | `/healthz` | Health check |
+| GET | `/static/*` | Static frontend assets |
+| GET | `/api/presets` | List seed brand presets (Qontext, Linear, Stripe) |
+| POST | `/api/presets/{preset_id}/load` | Load a preset as the active brand |
+| POST | `/api/brand/reset` | Reset to the seeded Qontext brand |
+| GET | `/api/brand` | Full active brand state |
+| PUT | `/api/brand/meta` | Update brand metadata |
+| POST | `/api/brand/{section}` | Add an item to a section (logos, colors, typography, voice, examples, rules) |
+| PATCH | `/api/brand/{section}/{item_id}` | Edit an item |
+| DELETE | `/api/brand/{section}/{item_id}` | Delete an item |
+| POST | `/api/brand/{section}/{item_id}/accept` | Accept a proposed item |
+| POST | `/api/brand/{section}/{item_id}/reject` | Reject an item |
+| POST | `/api/brand/{section}/{item_id}/restore` | Undo a rejection |
+| POST | `/api/brand/accept-all` | Accept all proposed items |
+| POST | `/api/brand/guidance/enhance` | Gemini-enhanced agent guidance for an item (rate-limited) |
+| GET | `/api/brand/versions` | List saved brand versions |
+| POST | `/api/brand/versions/{version_id}/restore` | Restore a saved version |
+| POST | `/api/onboard/url` | Onboard from a website URL (SSRF-safe fetch + Gemini/heuristic synthesis) |
+| POST | `/api/onboard/url/stream` | Same, streaming live steps as SSE |
+| POST | `/api/onboard/followup` | Refine proposals from answers to follow-up questions |
+| GET | `/api/onboard/taste-check`, `/api/taste-check` | Current taste-check question |
+| POST | `/api/onboard/taste-check/answer`, `/api/taste-check/answer` | Answer a taste-check question (saves a version) |
+| POST | `/api/onboard/taste-check/reset` | Restart the taste check |
+| GET | `/brand.json`, `/api/brand.json` | Machine-readable design tokens |
+| GET | `/skill.md`, `/api/skill.md`, `/api/brand/skill.md` | Downloadable agent skill file |
+| GET | `/export`, `/api/brand/export` | Export the brand (JSON / Markdown / CSS) |
+| GET | `/mcp` | MCP server info |
+| POST | `/mcp` | JSON-RPC 2.0 MCP: `get_brand_context`, `get_tokens`, `check_output` |
+| POST | `/check`, `/api/check` | Compliance check: measured findings vs judgement calls, plus fixed content |
+| POST | `/api/demo/launch-post`, `/api/demo/brand-in-action` | Brand-in-action demo: on-brand vs off-brand launch post, before/after scores |
+| POST | `/api/drift/score`, `/api/drift`, `/drift` | Brand drift score for any website URL |
+| GET | `/api/voice/catalog` | Gradium voice catalog |
+| POST | `/api/voice/tts` | Speak text in the brand voice (Gradium TTS) |
+| POST | `/api/voice` | Spoken draft to Gradium STT, compliance check, spoken review |
+
+## Architecture
+
+```
+Browser SPA (app/static: index.html, app.js, styles.css)
+        |  fetch / SSE
+FastAPI app (app/main.py)
+  |- Brand store: JSON state + seed presets, STATE_LOCK + atomic writes, versions
+  |- Onboarding: normalize_url -> SSRF checks -> fetch_website_signals (IP-pinned)
+  |              -> Gemini REST (or heuristics) -> items staged as "proposed"
+  |- Compliance engine: measured rules + judgement calls (+ optional Gemini) -> fixed_content
+  |- Agent surfaces: /mcp (JSON-RPC), /brand.json, /skill.md, /export
+  |- Voice: Gradium STT/TTS around the compliance engine
+  |- Rate limits: per-IP sliding window + daily Gemini cap (SQLite WAL)
+```
+
+## Security
+
+Hardening done during the hackathon (see commit history):
+- **SSRF** (QONTEXT-8, QONTEXT-21): `http(s)` only; hostnames DNS-resolved and rejected unless globally routable (loopback, private, link-local incl. `169.254.169.254`, CGNAT `100.64.0.0/10`, reserved); every redirect hop re-validated; the outbound connection is pinned to the validated IP to defeat DNS rebinding.
+- **Stored XSS via SVG logos** (QONTEXT-9, QONTEXT-21): a `defusedxml` allowlist sanitizer drops `<script>`, `<foreignObject>`, `<set>`/`<animate*>`, all `on*` attributes, and external or `javascript:`/`data:` hrefs; logos render via `<img>` data URIs, not `innerHTML`.
+- **Abuse limits** (QONTEXT-14, QONTEXT-19, QONTEXT-21): input size caps, per-IP rate limits on Gemini and voice endpoints, a daily Gemini cap, a 2 MB audio cap.
+- **Input validation and state integrity** (QONTEXT-10, QONTEXT-22): strict Pydantic models (`422` on bad hex or unknown fields), locked atomic state writes.
+- **Secrets** (QONTEXT-15): Gemini failures are logged with status and exception class only, never headers or the API key. No keys are committed; configure them via environment variables.
+
+## Tests
+
+```bash
+python -m pytest -q
+```
+
+65 tests, all passing (about 22 s, no API keys needed; Gemini and Gradium are mocked). They cover SSRF, the SVG sanitizer, concurrency, rate limits and a `node --check` syntax test for the frontend JS (needs Node on PATH).
+
+---
+
+
 Built from scratch at the hackathon by Gemini agents working the Queueboard queue, reviewed and tested by the team.
 
 ## What Qontext Does
