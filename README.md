@@ -15,6 +15,17 @@ Brand guidelines live in PDFs that no agent reads, so every AI-generated post, p
 
 The app was built from scratch during the hackathon by **Gemini CLI agents** (commits authored as `Gemini CLI (gemini-4-argon)`) picking work cards (`QONTEXT-1` ... `QONTEXT-22`) from a **Queueboard** queue, following the build rules in [`GEMINI.md`](GEMINI.md). **Claude** designed the brief and the work cards, and reviewed and tested each delivery (several cards, e.g. QONTEXT-8/9/21, are security fixes raised in review). The full git history is kept as proof: it starts on 2026-11-28 with the brief and README.
 
+## Who it helps and why it matters
+
+Companies now publish more content through AI agents than through people, and every agent ignores the brand PDF. Qontext makes the brand something agents can read and check against.
+
+- **Marketing and brand teams:** stop rewriting off-brand AI drafts by hand. Every draft is scored against the brand and comes back with the fixes (the demo goes from 34 to 100).
+- **Founders and small teams without a brand team:** get a working brand system from their website in under a minute, then refine it with a short taste check, with no agency.
+- **Developers and AI agent builders:** plug the brand into Claude Code, Cursor or Gemini CLI over MCP, so generated UI and copy use the right colours, type and tone by default.
+- **Global companies with offices in several countries:** one source of truth for the brand, so Berlin, Oxford and Pune ship the same voice, not three versions of it.
+
+The benefit: fewer review rounds, on-brand output from every agent, and brand rules that are measured, not argued about.
+
 ## Partner technologies
 
 - **Google DeepMind Gemini**
