@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qontext 3D pen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#0B0C0E; --alabaster:#F7F5F0; --slate:#5C6068; --vermilion:#FF4F1F; }
+  html,body { margin:0; height:100%; background:var(--alabaster); color:var(--ink); font-family:Inter, system-ui, sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; }
+  .label { position:fixed; left:16px; bottom:14px; font:500 12px/1.4 "JetBrains Mono", monospace; color:var(--slate); letter-spacing:.04em; }
+  .label b { color:var(--vermilion); font-weight:500; }
+  .title { position:fixed; left:16px; top:12px; font-family:"Instrument Serif", Georgia, serif; font-size:clamp(20px,3.4vw,30px); }
+</style>
+</head>
+<body>
+<div class="title">Qontext studio pen</div>
+<div id="stage"></div>
+<div class="label"><b>MCP // BRAND ARTIFACT</b> · drag to rotate · tokens from get_tokens</div>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+// Brand tokens, as served by the Qontext MCP server (get_tokens)
+const T = { ink:"#0B0C0E", alabaster:"#F7F5F0", slate:"#5C6068", vermilion:"#FF4F1F" };
+
+await document.fonts.load('64px "Instrument Serif"');
+await document.fonts.load('600 40px Inter');
+await document.fonts.load('500 26px "JetBrains Mono"');
+
+// ---- Barrel texture: wordmark and tokens printed round the pen ----
+function wrapTexture() {
+  const W = 4096, H = 1024, c = document.createElement("canvas");
+  c.width = W; c.height = H; const g = c.getContext("2d");
+  g.fillStyle = T.ink; g.fillRect(0, 0, W, H);
+  g.textBaseline = "middle"; g.textAlign = "left";
+  // front: Q mark + wordmark
+  g.lineWidth = 22; g.strokeStyle = T.alabaster; g.beginPath(); g.arc(420, H/2, 70, 0, Math.PI*2); g.stroke();
+  g.lineCap = "round"; g.strokeStyle = T.vermilion; g.beginPath(); g.moveTo(450, H/2+30); g.lineTo(505, H/2+85); g.stroke();
+  g.fillStyle = T.alabaster; g.font = '600 150px Inter'; g.fillText("Qontext", 560, H/2 + 8);
+  g.font = '190px "Instrument Serif"'; g.fillText("Taste is the differentiator.", 1300, H/2 + 10);
+  g.font = '500 54px "JetBrains Mono"'; g.fillStyle = T.vermilion; g.fillText("MCP // BRAND AS SOFTWARE", 3150, H/2 - 50);
+  g.fillStyle = "rgba(247,245,240,0.7)"; g.fillText("#0B0C0E  #F7F5F0  #FF4F1F", 3150, H/2 + 50);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  return tex;
+}
+
+// ---- Scene ----
+const stage = document.getElementById("stage");
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(T.alabaster);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 1.2, 6.6);
+
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(3, 6, 4); key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+key.shadow.radius = 6; scene.add(key);
+scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+
+const mug = new THREE.Group(); scene.add(mug);
+const Hm = 2.1;
+const glaze = new THREE.MeshPhysicalMaterial({ map: wrapTexture(), roughness: 0.35, metalness: 0.2, clearcoat: 0.8, clearcoatRoughness: 0.2 });
+const plain = new THREE.MeshPhysicalMaterial({ color: T.ink, roughness: 0.35, metalness: 0.3, clearcoat: 0.8 });
+const steel = new THREE.MeshStandardMaterial({ color: 0xc9c9c9, metalness: 1, roughness: 0.25 });
+const accent = new THREE.MeshStandardMaterial({ color: T.vermilion, roughness: 0.4 });
+const r = 0.17, L = 4.2;
+// barrel lies along X; texture u runs round the barrel, so rotate the texture's long axis along the pen
+const barrelGeo = new THREE.CylinderGeometry(r, r, L, 96, 1, true);
+barrelGeo.rotateZ(Math.PI / 2);
+const uv = barrelGeo.attributes.uv; const pos = barrelGeo.attributes.position;
+for (let i = 0; i < uv.count; i++) { const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+  uv.setXY(i, (x / L) + 0.5, 0.75 - Math.atan2(z, y) / (2 * Math.PI)); }
+const barrel = new THREE.Mesh(barrelGeo, glaze); barrel.castShadow = true; mug.add(barrel);
+// grip section and cone
+const grip = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.98, r * 0.9, 0.7, 64), plain);
+grip.rotation.z = Math.PI / 2; grip.position.x = -L / 2 - 0.35; mug.add(grip);
+const cone = new THREE.Mesh(new THREE.ConeGeometry(r * 0.9, 0.55, 64), steel);
+cone.rotation.z = Math.PI / 2; cone.position.x = -L / 2 - 0.97; mug.add(cone);
+const tip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 16), steel); tip.position.x = -L / 2 - 1.25; mug.add(tip);
+// end cap and plunger
+const cap = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.12, 64), steel);
+cap.rotation.z = Math.PI / 2; cap.position.x = L / 2 + 0.06; mug.add(cap);
+const plunger = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.6, r * 0.6, 0.35, 48), accent);
+plunger.rotation.z = Math.PI / 2; plunger.position.x = L / 2 + 0.3; mug.add(plunger);
+// clip
+const clip = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.05, 0.1), steel);
+clip.position.set(L / 2 - 0.75, r + 0.06, 0); mug.add(clip);
+mug.position.set(-0.45, -0.2, 0); mug.rotation.z = 0.12; window.__mug = mug;
+
+// Floor that only shows the shadow
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.18 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -Hm / 2 + 0.15; ground.receiveShadow = true; scene.add(ground);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.15, 0); controls.enableDamping = true; controls.enablePan = false;
+controls.minDistance = 4.5; controls.maxDistance = 12;
+controls.autoRotate = false && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+controls.autoRotateSpeed = 1.2; window.__controls = controls;
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { if (!window.__still) mug.rotation.x += 0.006; controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

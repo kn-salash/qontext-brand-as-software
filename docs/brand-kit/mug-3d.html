@@ -137,7 +137,7 @@ floor.rotation.x = -Math.PI / 2; floor.position.y = -Hm / 2 + 0.06; mug.add(floo
 const handle = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.11, 32, 96, Math.PI * 1.25), plain);
 handle.rotation.z = -Math.PI * 0.625; handle.position.set(R + 0.18, 0.02, 0); handle.castShadow = true;
 mug.add(handle);
-mug.position.y = 0.15;
+mug.position.y = 0.15; window.__mug = mug;
 
 // Floor that only shows the shadow
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.18 }));
@@ -147,7 +147,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0.15, 0); controls.enableDamping = true; controls.enablePan = false;
 controls.minDistance = 4.5; controls.maxDistance = 12;
 controls.autoRotate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-controls.autoRotateSpeed = 1.2;
+controls.autoRotateSpeed = 1.2; window.__controls = controls;
 
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
