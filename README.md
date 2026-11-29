@@ -5,7 +5,7 @@
 
 **Live demo:** https://necessarily-stated-carefully-mixed.trycloudflare.com (temporary Cloudflare tunnel)
 
-Demo video: VIDEO_LINK_PLACEHOLDER
+Demo video: [docs/qontext-demo.mp4](https://github.com/kn-salash/qontext-brand-as-software/blob/main/docs/qontext-demo.mp4) (2 min, narrated with Gradium TTS)
 
 ## Pitch
 
