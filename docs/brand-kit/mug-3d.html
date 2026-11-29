@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qontext 3D mug</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#0B0C0E; --alabaster:#F7F5F0; --slate:#5C6068; --vermilion:#FF4F1F; }
+  html,body { margin:0; height:100%; background:var(--alabaster); color:var(--ink); font-family:Inter, system-ui, sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; }
+  .label { position:fixed; left:16px; bottom:14px; font:500 12px/1.4 "JetBrains Mono", monospace; color:var(--slate); letter-spacing:.04em; }
+  .label b { color:var(--vermilion); font-weight:500; }
+  .title { position:fixed; left:16px; top:12px; font-family:"Instrument Serif", Georgia, serif; font-size:clamp(20px,3.4vw,30px); }
+</style>
+</head>
+<body>
+<div class="title">Qontext studio mug</div>
+<div id="stage"></div>
+<div class="label"><b>MCP // BRAND ARTIFACT</b> · drag to rotate · tokens from get_tokens</div>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+// Brand tokens, as served by the Qontext MCP server (get_tokens)
+const T = { ink:"#0B0C0E", alabaster:"#F7F5F0", slate:"#5C6068", vermilion:"#FF4F1F" };
+
+await document.fonts.load('64px "Instrument Serif"');
+await document.fonts.load('600 40px Inter');
+await document.fonts.load('500 26px "JetBrains Mono"');
+
+// ---- Wrap texture: the full circumference of the mug ----
+function wrapTexture() {
+  const W = 4096, H = 1400, c = document.createElement("canvas");
+  c.width = W; c.height = H; const g = c.getContext("2d");
+  g.fillStyle = T.ink; g.fillRect(0, 0, W, H);
+  // hairline grid
+  g.strokeStyle = "rgba(247,245,240,0.07)"; g.lineWidth = 2;
+  for (let x = 0; x < W; x += 128) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  // top and bottom bands
+  g.fillStyle = T.vermilion; g.fillRect(0, 150, W, 6); g.fillRect(0, H - 156, W, 6);
+  g.font = '500 30px "JetBrains Mono"'; g.fillStyle = "rgba(247,245,240,0.55)"; g.textBaseline = "middle";
+  const ticker = "QONTEXT // BRAND AS SOFTWARE  ·  MCP VERIFIED  ·  ZERO-DRIFT  ·  ";
+  for (let x = 0; x < W; x += g.measureText(ticker).width) { g.fillText(ticker, x, 100); g.fillText(ticker, x, H - 100); }
+
+  // Q mark
+  function qMark(cx, cy, r) {
+    g.lineWidth = r * 0.26; g.strokeStyle = T.alabaster;
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+    g.lineCap = "round"; g.strokeStyle = T.vermilion;
+    g.beginPath(); g.moveTo(cx + r * 0.35, cy + r * 0.35); g.lineTo(cx + r * 1.05, cy + r * 1.05); g.stroke();
+  }
+  // Front panel (centred at u = 0.25, facing the camera)
+  const fx = W * 0.25;
+  qMark(fx, 430, 120);
+  g.textAlign = "center"; g.fillStyle = T.alabaster;
+  g.font = '600 64px Inter'; g.fillText("Qontext", fx, 650);
+  g.font = '150px "Instrument Serif"'; g.fillText("Taste is the", fx, 860);
+  g.fillText("differentiator.", fx, 1010);
+  g.font = '500 30px "JetBrains Mono"'; g.fillStyle = T.vermilion;
+  g.fillText("WHEN ANYONE CAN GENERATE VOLUME", fx, 1130);
+
+  // Back panel (u = 0.75): the brand tokens wrap round the other side
+  const bx = W * 0.75;
+  g.font = '110px "Instrument Serif"'; g.fillStyle = T.alabaster;
+  g.fillText("Every agent.", bx, 470); g.fillText("One brand.", bx, 600);
+  const sw = [[T.ink,"#0B0C0E","Obsidian Ink"],[T.alabaster,"#F7F5F0","Warm Alabaster"],[T.slate,"#5C6068","Graphite Slate"],[T.vermilion,"#FF4F1F","Vermilion"]];
+  sw.forEach(([col, hex, name], i) => {
+    const x = bx - 690 + i * 360, y = 760;
+    g.fillStyle = col; g.fillRect(x, y, 300, 170);
+    g.strokeStyle = "rgba(247,245,240,0.4)"; g.lineWidth = 3; g.strokeRect(x, y, 300, 170);
+    g.textAlign = "left"; g.fillStyle = T.alabaster;
+    g.font = '500 28px "JetBrains Mono"'; g.fillText(hex, x, y + 210);
+    g.font = '600 28px Inter'; g.fillStyle = "rgba(247,245,240,0.7)"; g.fillText(name, x, y + 250);
+  });
+  g.textAlign = "center";
+
+  // Side lines between the panels, so the writing goes all the way round
+  g.save(); g.font = '500 34px "JetBrains Mono"'; g.fillStyle = "rgba(247,245,240,0.8)";
+  for (const sx of [W * 0.5, W * 0.0 + 1, W]) {
+    g.save(); g.translate(sx, H / 2); g.rotate(-Math.PI / 2);
+    g.fillText("get_brand_context  ·  get_tokens  ·  check_output", 0, 0); g.restore();
+  }
+  g.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  return tex;
+}
+
+// ---- Scene ----
+const stage = document.getElementById("stage");
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(T.alabaster);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 1.4, 6.2);
+
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(3, 6, 4); key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+key.shadow.radius = 6; scene.add(key);
+scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+
+const mug = new THREE.Group(); scene.add(mug);
+const R = 1.0, Hm = 2.1;
+const glaze = new THREE.MeshPhysicalMaterial({ map: wrapTexture(), roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.25 });
+const plain = new THREE.MeshPhysicalMaterial({ color: T.ink, roughness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.25 });
+const inside = new THREE.MeshStandardMaterial({ color: T.alabaster, roughness: 0.55, side: THREE.BackSide });
+
+// Body: open cylinder with the full wrap texture (thetaStart so u=0.25 faces the camera)
+const body = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.97, Hm, 160, 1, true, -Math.PI / 2, Math.PI * 2), glaze);
+body.castShadow = true; mug.add(body);
+const inner = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.93, R * 0.9, Hm * 0.98, 160, 1, true), inside);
+inner.position.y = 0.02; mug.add(inner);
+const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.965, 0.035, 24, 160), plain);
+rim.rotation.x = Math.PI / 2; rim.position.y = Hm / 2; mug.add(rim);
+const base = new THREE.Mesh(new THREE.CircleGeometry(R * 0.97, 96), plain);
+base.rotation.x = Math.PI / 2; base.position.y = -Hm / 2; mug.add(base);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(R * 0.9, 96), new THREE.MeshStandardMaterial({ color: T.alabaster, roughness: 0.6 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -Hm / 2 + 0.06; mug.add(floor);
+// Handle on the side, between the two panels
+const handle = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.11, 32, 96, Math.PI * 1.25), plain);
+handle.rotation.z = -Math.PI * 0.625; handle.position.set(R + 0.18, 0.02, 0); handle.castShadow = true;
+mug.add(handle);
+mug.position.y = 0.15;
+
+// Floor that only shows the shadow
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.18 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -Hm / 2 + 0.15; ground.receiveShadow = true; scene.add(ground);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.15, 0); controls.enableDamping = true; controls.enablePan = false;
+controls.minDistance = 4.5; controls.maxDistance = 12;
+controls.autoRotate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+controls.autoRotateSpeed = 1.2;
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

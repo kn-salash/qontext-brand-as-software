@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 600" width="1050" height="600">
+  <defs>
+    <style>
+      .bg { fill: #F7F5F0; }
+      .hairline { stroke: rgba(11, 12, 14, 0.12); stroke-width: 1px; }
+      .hairline-subtle { stroke: rgba(11, 12, 14, 0.08); stroke-width: 1px; }
+      .text-headline {
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-weight: 400;
+        fill: #0B0C0E;
+        letter-spacing: -0.025em;
+      }
+      .text-body {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        fill: #0B0C0E;
+      }
+      .text-muted {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        fill: #5C6068;
+      }
+      .text-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        letter-spacing: 0.06em;
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas Surface (Warm Alabaster) -->
+  <rect width="1050" height="600" class="bg" />
+
+  <!-- Outer Architectural Perimeter Frame -->
+  <rect x="36" y="36" width="978" height="528" fill="none" class="hairline" />
+
+  <!-- Swiss Grid Lines -->
+  <!-- Top Masthead Divider -->
+  <line x1="36" y1="140" x2="1014" y2="140" class="hairline" />
+  
+  <!-- Bottom Structural Divider -->
+  <line x1="36" y1="440" x2="1014" y2="440" class="hairline" />
+
+  <!-- Vertical Column Dividers in Bottom Meta Band -->
+  <line x1="390" y1="440" x2="390" y2="564" class="hairline" />
+  <line x1="680" y1="440" x2="680" y2="564" class="hairline" />
+
+  <!-- Corner Alignment Crosshairs (Architectural Aesthetic) -->
+  <path d="M 32 36 L 40 36 M 36 32 L 36 40" stroke="#0B0C0E" stroke-width="1" />
+  <path d="M 1010 36 L 1018 36 M 1014 32 L 1014 40" stroke="#0B0C0E" stroke-width="1" />
+  <path d="M 32 564 L 40 564 M 36 560 L 36 568" stroke="#0B0C0E" stroke-width="1" />
+  <path d="M 1010 564 L 1018 564 M 1014 560 L 1014 568" stroke="#0B0C0E" stroke-width="1" />
+
+  <!-- ================= HEADER REGION ================= -->
+  <!-- Primary Geometric Glyph (Status: Accepted, Intact 1:1 Aspect, Exact Hex Vectors) -->
+  <g transform="translate(68, 56)">
+    <rect x="8" y="8" width="48" height="48" rx="14" fill="#0B0C0E" />
+    <circle cx="30" cy="30" r="12" stroke="#F7F5F0" stroke-width="5" fill="none" />
+    <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+  </g>
+
+  <!-- Brand Wordmark & Technical Masthead -->
+  <text x="144" y="85" class="text-body" font-size="20" font-weight="600" letter-spacing="-0.02em">Qontext</text>
+  <text x="144" y="105" class="text-muted" font-size="12" font-weight="400">Brand as Software</text>
+
+  <!-- Technical Monospace System Eyebrow -->
+  <g transform="translate(1014, 0)">
+    <text x="-48" y="84" text-anchor="end" class="text-mono" font-size="11" font-weight="500" fill="#FF4F1F">MCP // ACTIVE PROTOCOL</text>
+    <text x="-48" y="104" text-anchor="end" class="text-mono" font-size="11" fill="#5C6068">NODE: qontext-ai/system</text>
+  </g>
+
+  <!-- ================= EDITORIAL IDENTITY REGION ================= -->
+  <!-- Eyebrow Meta -->
+  <text x="76" y="222" class="text-mono" font-size="11" font-weight="500" fill="#5C6068">SYSTEM ARCHITECTURE &amp; TOKEN SPECIFICATION</text>
+
+  <!-- Member Name: Instrument Serif, 400, Sentence Case (Strict Rule Enforcement: Never Bold, Never All-Caps) -->
+  <text x="76" y="294" class="text-headline" font-size="62">Elena Vance</text>
+
+  <!-- Role Specification -->
+  <text x="78" y="338" class="text-body" font-size="18" font-weight="500" letter-spacing="-0.01em">Principal Brand Systems Engineer</text>
+
+  <!-- Architectural Statement (Calm Authority Voice, 55-70ch Discipline) -->
+  <text x="78" y="378" class="text-muted" font-size="14" font-weight="400" letter-spacing="-0.01em">
+    Codifying design tokens and executable guardrails for deterministic multi-agent systems.
+  </text>
+
+  <!-- ================= STRUCTURAL FOOTER METADATA ================= -->
+  <!-- Column 1: Direct Communication Endpoint -->
+  <g transform="translate(76, 474)">
+    <text x="0" y="0" class="text-mono" font-size="10" font-weight="600" fill="#5C6068">DIRECT ENDPOINT</text>
+    <text x="0" y="28" class="text-body" font-size="15" font-weight="500">elena.vance@qontext.ai</text>
+    <text x="0" y="52" class="text-muted" font-size="12">Internal GPG Key: 0x9D4C2F7A</text>
+  </g>
+
+  <!-- Column 2: System URI / MCP Connectivity -->
+  <g transform="translate(426, 474)">
+    <text x="0" y="0" class="text-mono" font-size="10" font-weight="600" fill="#5C6068">MCP SERVER DISCOVERY</text>
+    <text x="0" y="28" class="text-mono" font-size="13" font-weight="500" fill="#0B0C0E">qontext.ai/brand.json</text>
+    <text x="0" y="52" class="text-mono" font-size="12" fill="#5C6068">URI: qontext://brand/qontext-ai</text>
+  </g>
+
+  <!-- Column 3: Token Standards & Voice Signature -->
+  <g transform="translate(716, 474)">
+    <text x="0" y="0" class="text-mono" font-size="10" font-weight="600" fill="#5C6068">VOICE &amp; TOKEN SPEC</text>
+    <text x="0" y="28" class="text-mono" font-size="13" font-weight="500" fill="#0B0C0E">VOICE ID: 2rvLkgYrTjtRKncj</text>
+    <text x="0" y="52" class="text-mono" font-size="12" fill="#5C6068">GRID: 1PX / CONTRAST &gt;= 14:1</text>
+  </g>
+</svg>

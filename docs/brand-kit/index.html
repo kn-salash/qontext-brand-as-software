@@ -1,0 +1,578 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Qontext brand kit</title><style>body{margin:0;background:#f7f5f0;color:#0b0c0e;font:16px/1.5 system-ui,sans-serif}main{max-width:1200px;margin:0 auto;padding:24px 16px}.pair{display:grid;grid-template-columns:1fr 2fr;gap:16px;align-items:start}@media(max-width:700px){.pair{grid-template-columns:1fr}}.blank{aspect-ratio:4/3;background:#fff;border:1px dashed #5c6068;display:grid;place-items:center;color:#5c6068}.art svg{width:100%;height:auto;background:#fff;border:1px solid rgba(11,12,14,.12)}figure{margin:0}figcaption{font-size:14px;color:#5c6068;margin-top:6px}h1{font-size:32px;margin:0 0 4px}h2{font-size:22px;margin:32px 0 8px}</style></head><body><main><h1>Qontext: brand kit from a blank canvas</h1><p>Each item was designed by an AI agent (Gemini) that only knew the brand through the Qontext MCP server (get_brand_context, get_tokens), then scored with the MCP check_output tool. Source: <code>examples/agent_brand_kit.py</code>.</p><section><h2>Website Hero</h2><div class="pair"><figure><div class="blank">Blank canvas</div><figcaption>Before</figcaption></figure><figure><div class="art"><svg width="1200" height="675" viewBox="0 0 1200 675" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      .font-display {
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-weight: 400;
+        letter-spacing: -0.025em;
+      }
+      .font-ui {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      }
+      .font-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas Surface: Warm Alabaster (#F7F5F0) -->
+  <rect width="1200" height="675" fill="#F7F5F0" />
+
+  <!-- Swiss Grid Structural Hairlines (1px at rgba(11, 12, 14, 0.12)) -->
+  <line x1="0" y1="72" x2="1200" y2="72" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+  <line x1="0" y1="560" x2="1200" y2="560" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+  <line x1="72" y1="0" x2="72" y2="675" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+  <line x1="680" y1="72" x2="680" y2="560" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+  <line x1="1128" y1="0" x2="1128" y2="675" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+
+  <!-- Navigation Bar (y: 0 - 72) -->
+  <!-- Logo: Primary Geometric Glyph (32x32 scaled 1:1) -->
+  <g transform="translate(104, 20)">
+    <rect x="0" y="0" width="32" height="32" rx="9.33" fill="#0B0C0E" />
+    <circle cx="15" cy="15" r="6" stroke="#F7F5F0" stroke-width="2.5" />
+    <path d="M19.5 19.5L24.5 24.5" stroke="#FF4F1F" stroke-width="2.5" stroke-linecap="round" />
+  </g>
+  <text x="148" y="41" class="font-ui" font-size="16" font-weight="600" fill="#0B0C0E" letter-spacing="-0.01em">Qontext</text>
+
+  <!-- Nav Technical Status & Specs -->
+  <circle cx="896" cy="36" r="3.5" fill="#FF4F1F" />
+  <text x="908" y="40" class="font-mono" font-size="11" font-weight="500" fill="#5C6068" letter-spacing="0.05em">MCP://SYSTEM/ONLINE</text>
+  <text x="1052" y="40" class="font-ui" font-size="13" font-weight="500" fill="#0B0C0E">v2.4 spec</text>
+
+  <!-- Left Column: Hero Content -->
+  <!-- Monospace Eyebrow -->
+  <text x="104" y="174" class="font-mono" font-size="12" font-weight="600" fill="#FF4F1F" letter-spacing="0.14em">MCP // BRAND SYSTEM v2.4</text>
+
+  <!-- Headline: Instrument Serif, Sentence Case, Tight Tracking (Never bold, never all caps) -->
+  <text x="104" y="246" class="font-display" font-size="62" fill="#0B0C0E">Taste codified for every</text>
+  <text x="104" y="318" class="font-display" font-size="62" fill="#0B0C0E">agent you run.</text>
+
+  <!-- One-line Subhead: Inter, capped at 60ch, Graphite Slate (#5C6068) -->
+  <text x="104" y="376" class="font-ui" font-size="15" font-weight="400" fill="#5C6068" letter-spacing="-0.01em">Turn scattered guidelines into living design tokens, voice pillars, and executable guardrails.</text>
+
+  <!-- Primary Interactive Anchor: Obsidian Ink Button (< 240px wide) -->
+  <g transform="translate(104, 432)">
+    <rect width="210" height="46" rx="4" fill="#0B0C0E" />
+    <text x="24" y="28" class="font-ui" font-size="13.5" font-weight="500" fill="#F7F5F0" letter-spacing="-0.01em">Connect MCP server</text>
+    <!-- Minimal arrow glyph -->
+    <path d="M172 23H184M184 23L179.5 18.5M184 23L179.5 27.5" stroke="#F7F5F0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+
+  <!-- Technical Endpoint Annotation -->
+  <text x="334" y="460" class="font-mono" font-size="12" font-weight="400" fill="#5C6068">qontext://brand/qontext-ai/system</text>
+
+  <!-- Right Column: Obsidian Ink Terminal Panel (#0B0C0E) -->
+  <g transform="translate(716, 116)">
+    <!-- Terminal Panel Shell -->
+    <rect width="376" height="400" rx="8" fill="#0B0C0E" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+
+    <!-- Terminal Header Bar -->
+    <line x1="0" y1="42" x2="376" y2="42" stroke="#5C6068" stroke-opacity="0.25" stroke-width="1" />
+    <circle cx="20" cy="21" r="3.5" fill="#5C6068" fill-opacity="0.4" />
+    <circle cx="32" cy="21" r="3.5" fill="#5C6068" fill-opacity="0.4" />
+    <circle cx="44" cy="21" r="3.5" fill="#5C6068" fill-opacity="0.4" />
+    <text x="64" y="25" class="font-mono" font-size="11" fill="#5C6068">brand.tokens.json</text>
+    <rect x="306" y="13" width="54" height="16" rx="2" fill="#5C6068" fill-opacity="0.18" />
+    <text x="314" y="25" class="font-mono" font-size="9" font-weight="500" fill="#F7F5F0">14.2:1 OK</text>
+
+    <!-- Code Block / Token Specifications -->
+    <text x="24" y="78" class="font-mono" font-size="11.5" fill="#5C6068">// zero-drift mcp tokens</text>
+
+    <text x="24" y="112" class="font-mono" font-size="12" fill="#F7F5F0">--brand-obsidian-ink:</text>
+    <text x="224" y="112" class="font-mono" font-size="12" fill="#9499A3">#0B0C0E;</text>
+    <rect x="334" y="102" width="14" height="14" rx="2" fill="#0B0C0E" stroke="#5C6068" stroke-width="1" />
+
+    <text x="24" y="146" class="font-mono" font-size="12" fill="#F7F5F0">--brand-warm-alabaster:</text>
+    <text x="224" y="146" class="font-mono" font-size="12" fill="#9499A3">#F7F5F0;</text>
+    <rect x="334" y="136" width="14" height="14" rx="2" fill="#F7F5F0" />
+
+    <text x="24" y="180" class="font-mono" font-size="12" fill="#F7F5F0">--brand-graphite-slate:</text>
+    <text x="224" y="180" class="font-mono" font-size="12" fill="#9499A3">#5C6068;</text>
+    <rect x="334" y="170" width="14" height="14" rx="2" fill="#5C6068" />
+
+    <line x1="24" y1="208" x2="352" y2="208" stroke="#5C6068" stroke-opacity="0.25" stroke-width="1" />
+
+    <text x="24" y="238" class="font-mono" font-size="11.5" fill="#5C6068">// typographical enforcement</text>
+    <text x="24" y="268" class="font-mono" font-size="12" fill="#F7F5F0">h1, h2 {</text>
+    <text x="44" y="294" class="font-mono" font-size="12" fill="#9499A3">font-family: <tspan fill="#F7F5F0">'Instrument Serif'</tspan>;</text>
+    <text x="44" y="320" class="font-mono" font-size="12" fill="#9499A3">casing: <tspan fill="#FF4F1F">sentence-case</tspan>;</text>
+    <text x="44" y="346" class="font-mono" font-size="12" fill="#9499A3">text-transform: <tspan fill="#FF4F1F">none</tspan>;</text>
+    <text x="24" y="372" class="font-mono" font-size="12" fill="#F7F5F0">}</text>
+  </g>
+
+  <!-- Bottom Strip: Swiss Grid Pillar Footers (y: 560 - 675) -->
+  <!-- Col 1: Architectural Clarity -->
+  <text x="104" y="598" class="font-mono" font-size="11" font-weight="600" fill="#0B0C0E" letter-spacing="0.08em">01 / ARCHITECTURAL CLARITY</text>
+  <text x="104" y="624" class="font-ui" font-size="13" font-weight="400" fill="#5C6068">Codified typographic hierarchy and 1px hairline grids.</text>
+
+  <!-- Hairline divider between Col 1 and Col 2 -->
+  <line x1="440" y1="560" x2="440" y2="675" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+
+  <!-- Col 2: Opinionated Taste -->
+  <text x="468" y="598" class="font-mono" font-size="11" font-weight="600" fill="#0B0C0E" letter-spacing="0.08em">02 / OPINIONATED TASTE</text>
+  <text x="468" y="624" class="font-ui" font-size="13" font-weight="400" fill="#5C6068">Taste is the differentiator when anyone can generate volume.</text>
+
+  <!-- Hairline divider between Col 2 and Col 3 -->
+  <line x1="820" y1="560" x2="820" y2="675" stroke="#0B0C0E" stroke-opacity="0.12" stroke-width="1" />
+
+  <!-- Col 3: Zero-Drift MCP Spec -->
+  <text x="848" y="598" class="font-mono" font-size="11" font-weight="600" fill="#0B0C0E" letter-spacing="0.08em">03 / ACTIVE CONTRACT</text>
+  <text x="848" y="624" class="font-ui" font-size="13" font-weight="400" fill="#5C6068">Claude, Cursor, and Gemini build with zero drift.</text>
+</svg></div><figcaption>After: designed by an AI agent from the MCP brand. Brand check score <b>27</b>/100</figcaption></figure></div></section><section><h2>Mug</h2><div class="pair"><figure><div class="blank">Blank canvas</div><figcaption>Before</figcaption></figure><figure><div class="art"><iframe src="mug-3d.html" title="Qontext 3D mug" loading="lazy" style="width:100%;aspect-ratio:4/3;border:1px solid rgba(11,12,14,.12);background:#F7F5F0;display:block"></iframe></div><figcaption>After: a real 3D mug with the brand wrapped all the way round (drag to rotate). Built from the brand tokens served by the MCP server. <a href="mug-3d.html">Open full screen</a></figcaption></figure></div></section><section><h2>Pen</h2><div class="pair"><figure><div class="blank">Blank canvas</div><figcaption>Before</figcaption></figure><figure><div class="art"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <!-- Barrel Radial & Linear Lighting Gradients -->
+    <linearGradient id="barrel-body" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#23262D" />
+      <stop offset="14%" stop-color="#323640" />
+      <stop offset="32%" stop-color="#191B20" />
+      <stop offset="68%" stop-color="#0B0C0E" />
+      <stop offset="90%" stop-color="#050607" />
+      <stop offset="100%" stop-color="#1D1E22" />
+    </linearGradient>
+
+    <linearGradient id="barrel-highlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.03" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.45" />
+    </linearGradient>
+
+    <linearGradient id="metal-cone" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4B4F58" />
+      <stop offset="18%" stop-color="#7A808C" />
+      <stop offset="38%" stop-color="#3A3E46" />
+      <stop offset="70%" stop-color="#1A1C20" />
+      <stop offset="100%" stop-color="#2F3238" />
+    </linearGradient>
+
+    <linearGradient id="clip-metallic" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#555A64" />
+      <stop offset="25%" stop-color="#8C93A0" />
+      <stop offset="55%" stop-color="#26282E" />
+      <stop offset="100%" stop-color="#141518" />
+    </linearGradient>
+
+    <linearGradient id="plunger-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3E424A" />
+      <stop offset="30%" stop-color="#606672" />
+      <stop offset="70%" stop-color="#1C1E22" />
+      <stop offset="100%" stop-color="#101114" />
+    </linearGradient>
+
+    <!-- Shadow Blurs -->
+    <filter id="soft-cast-shadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="15" />
+      <feOffset dx="8" dy="28" />
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.14" />
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="contact-shadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="4.5" />
+      <feOffset dx="3" dy="10" />
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.28" />
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="clip-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2" />
+    </filter>
+
+    <!-- Structural Grid Pattern -->
+    <pattern id="swiss-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(11, 12, 14, 0.035)" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Canvas Surface (Warm Alabaster) -->
+  <rect width="800" height="600" fill="#F7F5F0" />
+  <rect width="800" height="600" fill="url(#swiss-grid)" />
+
+  <!-- Swiss Editorial Layout & Hairlines -->
+  <rect x="52" y="44" width="696" height="512" fill="none" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- Top Metadata Block -->
+  <text x="76" y="74" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="600" fill="#FF4F1F" letter-spacing="0.16em">SPEC // 084-HARDWARE-MOCKUP</text>
+  <text x="724" y="74" text-anchor="end" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="500" fill="#5C6068" letter-spacing="0.08em">SCALE 1:1 · ZERO-DRIFT PRECISION</text>
+  <line x1="52" y1="88" x2="748" y2="88" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- Headline & Statement (Instrument Serif, Sentence Case) -->
+  <text x="76" y="132" font-family="'Instrument Serif', Georgia, serif" font-size="34" font-weight="400" fill="#0B0C0E" letter-spacing="-0.025em">Taste codified into physical weight.</text>
+  <text x="76" y="156" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="12" font-weight="400" fill="#5C6068">Anodized Obsidian Ink barrel with laser-inscribed monogram mark and high-contrast wordmark.</text>
+
+  <!-- Technical Spec Callout Guides (Architectural Grid Annotations) -->
+  <g opacity="0.8">
+    <!-- Registration Marks -->
+    <path d="M 72 270 L 80 270 M 76 266 L 76 274" stroke="#5C6068" stroke-width="0.75" />
+    <path d="M 720 380 L 728 380 M 724 376 L 724 384" stroke="#5C6068" stroke-width="0.75" />
+
+    <!-- Dimensional Axis Markers -->
+    <line x1="175" y1="422" x2="160" y2="452" stroke="rgba(11, 12, 14, 0.18)" stroke-width="1" />
+    <text x="145" y="468" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="8.5" font-weight="500" fill="#5C6068" letter-spacing="0.05em">NOSECONE: 0.5MM TUNGSTEN</text>
+
+    <line x1="440" y1="285" x2="475" y2="230" stroke="rgba(11, 12, 14, 0.18)" stroke-width="1" />
+    <text x="482" y="226" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="8.5" font-weight="500" fill="#5C6068" letter-spacing="0.05em">CLIP: 6061-T6 SPRING STEEL</text>
+
+    <line x1="615" y1="200" x2="640" y2="175" stroke="rgba(11, 12, 14, 0.18)" stroke-width="1" />
+    <text x="645" y="172" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="8.5" font-weight="500" fill="#5C6068" letter-spacing="0.05em">KNOCK: RECESSED PLUNGER</text>
+  </g>
+
+  <!-- PRODUCT MOCKUP: Branded Ballpoint Pen Lying Diagonally -->
+  <!-- Centered at (400, 315), rotated by -24 degrees -->
+  <g transform="translate(400, 315) rotate(-24)">
+
+    <!-- Cast Shadows on Canvas -->
+    <g>
+      <!-- Soft ambient shadow -->
+      <path d="M -245 4 L -180 -10 L 175 -10 L 218 -6 L 222 6 L 175 12 L -180 12 Z" fill="#0B0C0E" filter="url(#soft-cast-shadow)" />
+      <!-- Sharp contact shadow -->
+      <path d="M -245 2 L -180 -7 L 175 -7 L 218 -4 L 222 4 L 175 8 L -180 8 Z" fill="#0B0C0E" filter="url(#contact-shadow)" />
+    </g>
+
+    <!-- PEN ASSEMBLY -->
+
+    <!-- 1. Ballpoint Tip -->
+    <circle cx="-244" cy="0" r="1.3" fill="#1C1D21" />
+    <!-- Tungsten tip neck sleeve -->
+    <path d="M -243 -1.8 L -234 -2.6 L -234 2.6 L -243 1.8 Z" fill="url(#metal-cone)" />
+
+    <!-- 2. Tapered Front Nosecone -->
+    <path d="M -234 -2.6 L -175 -11.5 L -175 11.5 L -234 2.6 Z" fill="url(#metal-cone)" />
+    <!-- Specular highlight facet on nosecone -->
+    <path d="M -234 -1.2 L -175 -5 L -175 -1.5 L -234 -0.2 Z" fill="#FFFFFF" opacity="0.32" />
+    <path d="M -234 0.8 L -175 3.5 L -175 6 L -234 1.8 Z" fill="#000000" opacity="0.35" />
+
+    <!-- Connector hairline ring -->
+    <rect x="-175" y="-11.5" width="2" height="23" fill="#1B1D22" stroke="rgba(11, 12, 14, 0.4)" stroke-width="0.5" />
+
+    <!-- 3. Main Pen Barrel (Obsidian Ink #0B0C0E cylindrical body) -->
+    <rect x="-173" y="-12" width="345" height="24" rx="1.5" fill="url(#barrel-body)" />
+    <rect x="-173" y="-12" width="345" height="24" rx="1.5" fill="url(#barrel-highlight)" />
+
+    <!-- Subtle Lathe Grip Micro-grooves (Architectural Knurling Texture) -->
+    <g stroke="rgba(255, 255, 255, 0.05)" stroke-width="0.75">
+      <line x1="-165" y1="-11.5" x2="-165" y2="11.5" />
+      <line x1="-159" y1="-11.5" x2="-159" y2="11.5" />
+      <line x1="-153" y1="-11.5" x2="-153" y2="11.5" />
+      <line x1="-147" y1="-11.5" x2="-147" y2="11.5" />
+      <line x1="-141" y1="-11.5" x2="-141" y2="11.5" />
+      <line x1="-135" y1="-11.5" x2="-135" y2="11.5" />
+      <line x1="-129" y1="-11.5" x2="-129" y2="11.5" />
+    </g>
+
+    <!-- 4. BRANDING ON BARREL: Exact Qontext Inverted Monograph & Wordmark -->
+    <g transform="translate(-85, -6)">
+      <!-- Drop shadow under printed white graphics for tactile screenprint depth -->
+      <g opacity="0.35" transform="translate(0, 0.8)">
+        <!-- Shadow of Glyph -->
+        <rect x="0" y="0.5" width="13" height="13" rx="3.8" fill="#000000" />
+      </g>
+
+      <!-- Inverted Monograph Mark (Accepted Brand Asset: log-2) -->
+      <!-- Scaled perfectly to 13x13 to fit precision pen barrel -->
+      <g transform="translate(0, 0) scale(0.203125)">
+        <rect x="8" y="8" width="48" height="48" rx="14" fill="#F7F5F0" stroke="#262930" stroke-width="2" />
+        <circle cx="30" cy="30" r="12" stroke="#0B0C0E" stroke-width="5" />
+        <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+      </g>
+
+      <!-- Wordmark: "Qontext" -->
+      <!-- Typeset in Inter, weight 600, Warm Alabaster ink -->
+      <text x="18" y="9.8" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#F7F5F0" letter-spacing="0.04em">Qontext</text>
+
+      <!-- Subtle secondary spec annotation printed on barrel -->
+      <text x="72" y="9.6" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="5.5" font-weight="500" fill="#5C6068" letter-spacing="0.14em">EDITION 01</text>
+    </g>
+
+    <!-- Clip Contact Shadow on Barrel -->
+    <path d="M 68 -13 L 164 -13 L 164 -7 L 70 -7 Z" fill="#000000" opacity="0.45" filter="url(#clip-shadow)" />
+
+    <!-- 5. Architectural Pocket Clip -->
+    <!-- Clip Base Collar -->
+    <path d="M 160 -12.5 L 172 -12.5 L 172 -16.5 L 160 -15.5 Z" fill="url(#clip-metallic)" />
+
+    <!-- Clip Arm & Tension Profile -->
+    <path d="M 72 -15.5 Q 70 -15.5 68 -13.5 Q 72 -11.5 76 -13.5 L 168 -15.5 L 168 -17.5 L 76 -17.5 Q 73 -17.5 72 -15.5 Z" fill="url(#clip-metallic)" />
+    <!-- Clip Top Chamfer Highlight -->
+    <path d="M 76 -17.2 L 168 -17.2 L 168 -16.4 L 76 -16.4 Z" fill="#FFFFFF" opacity="0.4" />
+    <!-- Signal Vermilion Tail Reference on Clip Finial -->
+    <rect x="156" y="-16.8" width="8" height="1.6" rx="0.8" fill="#FF4F1F" />
+
+    <!-- 6. Barrel End Finial & Plunger / Knock Mechanism -->
+    <!-- Rear Bushing / Ring -->
+    <rect x="172" y="-11.8" width="4" height="23.6" fill="url(#metal-cone)" />
+    <line x1="172" y1="-11.8" x2="172" y2="11.8" stroke="#16181C" stroke-width="0.75" />
+
+    <!-- Extension Collar -->
+    <rect x="176" y="-9.5" width="8" height="19" rx="0.5" fill="url(#metal-cone)" />
+
+    <!-- Retractable Clicker / Plunger Button -->
+    <rect x="184" y="-8.2" width="28" height="16.4" rx="1.2" fill="url(#plunger-grad)" />
+    <!-- Button Fluting (Tactile CNC Knurl Rows) -->
+    <g stroke="rgba(255, 255, 255, 0.14)" stroke-width="0.8">
+      <line x1="189" y1="-8" x2="189" y2="8" />
+      <line x1="194" y1="-8" x2="194" y2="8" />
+      <line x1="199" y1="-8" x2="199" y2="8" />
+      <line x1="204" y1="-8" x2="204" y2="8" />
+    </g>
+    <!-- Cap Dome -->
+    <path d="M 212 -8.2 Q 215.5 0 212 8.2 Z" fill="#2E323A" />
+    <path d="M 211.5 -5 Q 213.5 0 211.5 5 Z" fill="#555A64" opacity="0.6" />
+  </g>
+
+  <!-- Bottom Technical Legend & System Footer -->
+  <line x1="52" y1="512" x2="748" y2="512" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- Footnote Specs (Inter 400 / 500 / 600) -->
+  <g transform="translate(76, 534)">
+    <text x="0" y="0" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="600" fill="#0B0C0E" letter-spacing="0.06em">MATERIAL</text>
+    <text x="0" y="13" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="400" fill="#5C6068">6061-T6 Aluminum / Obsidian Ink (#0B0C0E)</text>
+  </g>
+
+  <g transform="translate(320, 534)">
+    <text x="0" y="0" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="600" fill="#0B0C0E" letter-spacing="0.06em">CARTRIDGE</text>
+    <text x="0" y="13" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="400" fill="#5C6068">0.5mm Gel Document Ink / High Viscosity</text>
+  </g>
+
+  <g transform="translate(560, 534)">
+    <text x="164" y="0" text-anchor="end" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="600" fill="#0B0C0E" letter-spacing="0.06em">SYSTEM TOKEN VERIFICATION</text>
+    <text x="164" y="13" text-anchor="end" font-family="'Inter', system-ui, -apple-system, sans-serif" font-size="9" font-weight="400" fill="#5C6068">qontext://brand/qontext-ai/system</text>
+  </g>
+</svg></div><figcaption>After: designed by an AI agent from the MCP brand. Brand check score <b>0</b>/100</figcaption></figure></div></section><section><h2>Business Card</h2><div class="pair"><figure><div class="blank">Blank canvas</div><figcaption>Before</figcaption></figure><figure><div class="art"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 600" width="1050" height="600">
+  <defs>
+    <style>
+      .bg { fill: #F7F5F0; }
+      .hairline { stroke: rgba(11, 12, 14, 0.12); stroke-width: 1px; }
+      .hairline-subtle { stroke: rgba(11, 12, 14, 0.08); stroke-width: 1px; }
+      .text-headline {
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-weight: 400;
+        fill: #0B0C0E;
+        letter-spacing: -0.025em;
+      }
+      .text-body {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        fill: #0B0C0E;
+      }
+      .text-muted {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        fill: #5C6068;
+      }
+      .text-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        letter-spacing: 0.06em;
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas Surface (Warm Alabaster) -->
+  <rect width="1050" height="600" class="bg" />
+
+  <!-- Outer Architectural Perimeter Frame -->
+  <rect x="36" y="36" width="978" height="528" fill="none" class="hairline" />
+
+  <!-- Swiss Grid Lines -->
+  <!-- Top Masthead Divider -->
+  <line x1="36" y1="140" x2="1014" y2="140" class="hairline" />
+  
+  <!-- Bottom Structural Divider -->
+  <line x1="36" y1="440" x2="1014" y2="440" class="hairline" />
+
+  <!-- Vertical Column Dividers in Bottom Meta Band -->
+  <line x1="390" y1="440" x2="390" y2="564" class="hairline" />
+  <line x1="680" y1="440" x2="680" y2="564" class="hairline" />
+
+  <!-- Corner Alignment Crosshairs (Architectural Aesthetic) -->
+  <path d="M 32 36 L 40 36 M 36 32 L 36 40" stroke="#0B0C0E" stroke-width="1" />
+  <path d="M 1010 36 L 1018 36 M 1014 32 L 1014 40" stroke="#0B0C0E" stroke-width="1" />
+  <path d="M 32 564 L 40 564 M 36 560 L 36 568" stroke="#0B0C0E" stroke-width="1" />
+  <path d="M 1010 564 L 1018 564 M 1014 560 L 1014 568" stroke="#0B0C0E" stroke-width="1" />
+
+  <!-- ================= HEADER REGION ================= -->
+  <!-- Primary Geometric Glyph (Status: Accepted, Intact 1:1 Aspect, Exact Hex Vectors) -->
+  <g transform="translate(68, 56)">
+    <rect x="8" y="8" width="48" height="48" rx="14" fill="#0B0C0E" />
+    <circle cx="30" cy="30" r="12" stroke="#F7F5F0" stroke-width="5" fill="none" />
+    <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+  </g>
+
+  <!-- Brand Wordmark & Technical Masthead -->
+  <text x="144" y="85" class="text-body" font-size="20" font-weight="600" letter-spacing="-0.02em">Qontext</text>
+  <text x="144" y="105" class="text-muted" font-size="12" font-weight="400">Brand as Software</text>
+
+  <!-- Technical Monospace System Eyebrow -->
+  <g transform="translate(1014, 0)">
+    <text x="-48" y="84" text-anchor="end" class="text-mono" font-size="11" font-weight="500" fill="#FF4F1F">MCP // ACTIVE PROTOCOL</text>
+    <text x="-48" y="104" text-anchor="end" class="text-mono" font-size="11" fill="#5C6068">NODE: qontext-ai/system</text>
+  </g>
+
+  <!-- ================= EDITORIAL IDENTITY REGION ================= -->
+  <!-- Eyebrow Meta -->
+  <text x="76" y="222" class="text-mono" font-size="11" font-weight="500" fill="#5C6068">SYSTEM ARCHITECTURE &amp; TOKEN SPECIFICATION</text>
+
+  <!-- Member Name: Instrument Serif, 400, Sentence Case (Strict Rule Enforcement: Never Bold, Never All-Caps) -->
+  <text x="76" y="294" class="text-headline" font-size="62">Elena Vance</text>
+
+  <!-- Role Specification -->
+  <text x="78" y="338" class="text-body" font-size="18" font-weight="500" letter-spacing="-0.01em">Principal Brand Systems Engineer</text>
+
+  <!-- Architectural Statement (Calm Authority Voice, 55-70ch Discipline) -->
+  <text x="78" y="378" class="text-muted" font-size="14" font-weight="400" letter-spacing="-0.01em">
+    Codifying design tokens and executable guardrails for deterministic multi-agent systems.
+  </text>
+
+  <!-- ================= STRUCTURAL FOOTER METADATA ================= -->
+  <!-- Column 1: Direct Communication Endpoint -->
+  <g transform="translate(76, 474)">
+    <text x="0" y="0" class="text-mono" font-size="10" font-weight="600" fill="#5C6068">DIRECT ENDPOINT</text>
+    <text x="0" y="28" class="text-body" font-size="15" font-weight="500">elena.vance@qontext.ai</text>
+    <text x="0" y="52" class="text-muted" font-size="12">Internal GPG Key: 0x9D4C2F7A</text>
+  </g>
+
+  <!-- Column 2: System URI / MCP Connectivity -->
+  <g transform="translate(426, 474)">
+    <text x="0" y="0" class="text-mono" font-size="10" font-weight="600" fill="#5C6068">MCP SERVER DISCOVERY</text>
+    <text x="0" y="28" class="text-mono" font-size="13" font-weight="500" fill="#0B0C0E">qontext.ai/brand.json</text>
+    <text x="0" y="52" class="text-mono" font-size="12" fill="#5C6068">URI: qontext://brand/qontext-ai</text>
+  </g>
+
+  <!-- Column 3: Token Standards & Voice Signature -->
+  <g transform="translate(716, 474)">
+    <text x="0" y="0" class="text-mono" font-size="10" font-weight="600" fill="#5C6068">VOICE &amp; TOKEN SPEC</text>
+    <text x="0" y="28" class="text-mono" font-size="13" font-weight="500" fill="#0B0C0E">VOICE ID: 2rvLkgYrTjtRKncj</text>
+    <text x="0" y="52" class="text-mono" font-size="12" fill="#5C6068">GRID: 1PX / CONTRAST &gt;= 14:1</text>
+  </g>
+</svg></div><figcaption>After: designed by an AI agent from the MCP brand. Brand check score <b>59</b>/100</figcaption></figure></div></section><section><h2>Letterhead</h2><div class="pair"><figure><div class="blank">Blank canvas</div><figcaption>Before</figcaption></figure><figure><div class="art"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="595" height="842">
+  <defs>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;display=swap');
+      
+      .font-display {
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-weight: 400;
+      }
+      .font-ui {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas Surface: Warm Alabaster -->
+  <rect width="595" height="842" fill="#F7F5F0" />
+
+  <!-- Outer Architectural Framing & Corner Crosshairs -->
+  <g stroke="rgba(11, 12, 14, 0.12)" stroke-width="1">
+    <!-- Top-Left Crop / Registration -->
+    <path d="M 40 48 L 48 48 M 48 40 L 48 48" />
+    <!-- Top-Right Crop / Registration -->
+    <path d="M 555 48 L 547 48 M 547 40 L 547 48" />
+    <!-- Bottom-Left Crop / Registration -->
+    <path d="M 40 794 L 48 794 M 48 802 L 48 794" />
+    <!-- Bottom-Right Crop / Registration -->
+    <path d="M 555 794 L 547 794 M 547 802 L 547 794" />
+  </g>
+
+  <!-- ================= HEADER SECTION ================= -->
+  
+  <!-- Primary Mark (Dark on Light variant) -->
+  <!-- Scaled from 64x64 to 36x36; maintaining strict 1:1 aspect ratio and clearspace -->
+  <g transform="translate(48, 48) scale(0.5625)" fill="none">
+    <rect x="8" y="8" width="48" height="48" rx="14" fill="#0B0C0E" />
+    <circle cx="30" cy="30" r="12" stroke="#F7F5F0" stroke-width="5" />
+    <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+  </g>
+
+  <!-- Brand Wordmark & Department Identifier -->
+  <text x="96" y="66" class="font-ui" font-size="14" font-weight="600" letter-spacing="-0.015em" fill="#0B0C0E">Qontext</text>
+  <text x="96" y="79" class="font-ui" font-size="8.5" font-weight="500" letter-spacing="0.04em" fill="#5C6068">BRAND SYSTEM SPECIFICATION</text>
+
+  <!-- Address Line Placeholder / Metadata Block (Right-aligned) -->
+  <g class="font-ui" font-size="8.5" fill="#5C6068" text-anchor="end">
+    <text x="547" y="58" font-weight="500" fill="#0B0C0E">Qontext Systems, Inc.</text>
+    <text x="547" y="70" font-weight="400">548 Market Street, Suite 3400</text>
+    <text x="547" y="82" font-weight="400">San Francisco, CA 94104</text>
+    <text x="547" y="94" font-weight="400" letter-spacing="0.02em">mcp://brand/qontext-ai/system</text>
+  </g>
+
+  <!-- Header Rule (1px hairline border at 12% opacity) -->
+  <line x1="48" y1="108" x2="547" y2="108" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- ================= CORRESPONDENCE METADATA ================= -->
+
+  <!-- Technical Meta Row -->
+  <g class="font-ui" font-size="8.5">
+    <!-- Meta Column 1: Date -->
+    <text x="48" y="132" font-weight="500" letter-spacing="0.05em" fill="#5C6068">DATE</text>
+    <text x="48" y="146" font-weight="400" fill="#0B0C0E">October 24, 2024</text>
+
+    <!-- Meta Column 2: Document Index -->
+    <text x="170" y="132" font-weight="500" letter-spacing="0.05em" fill="#5C6068">DOCUMENT REF</text>
+    <text x="170" y="146" font-weight="400" fill="#0B0C0E">QNX-MEMO-2024/V2</text>
+
+    <!-- Meta Column 3: Recipient Information -->
+    <text x="320" y="132" font-weight="500" letter-spacing="0.05em" fill="#5C6068">RECIPIENT SPECIFICATION</text>
+    <text x="320" y="146" font-weight="600" fill="#0B0C0E">Design Engineering &amp; Autonomous Agents</text>
+    <text x="320" y="159" font-weight="400" fill="#5C6068">Anthropic / Cursor / Gemini MCP Nodes</text>
+  </g>
+
+  <!-- Secondary Hairline Divider -->
+  <line x1="48" y1="176" x2="547" y2="176" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- ================= EDITORIAL CONTENT AREA ================= -->
+
+  <!-- Monospace Eyebrow Badge -->
+  <text x="48" y="210" class="font-ui" font-size="8.5" font-weight="600" letter-spacing="0.08em" fill="#5C6068">SYSTEM DIRECTIVE // ARCHITECTURAL CLARITY</text>
+
+  <!-- Display Headline: Instrument Serif, 400 weight, Sentence Case, Tight Tracking -->
+  <text x="48" y="244" class="font-display" font-size="30" letter-spacing="-0.025em" fill="#0B0C0E">
+    Taste codified for every agent you run.
+  </text>
+
+  <!-- Editorial Body Text: Inter, 400/500 weight, 55ch-70ch line width, high-contrast reading -->
+  <g class="font-ui" font-size="10.5" fill="#0B0C0E" letter-spacing="-0.01em">
+    <text x="48" y="284" font-weight="400">A living brand system must execute with mathematical precision. When autonomous</text>
+    <text x="48" y="302" font-weight="400">agents generate interfaces, design documentation, and engineering collateral, they</text>
+    <text x="48" y="320" font-weight="400">require concrete token constraints rather than interpretive marketing guidelines.</text>
+
+    <text x="48" y="356" font-weight="400">This letterhead establishes the spatial cadence, typographic scale, and high-contrast</text>
+    <text x="48" y="374" font-weight="400">discipline required for formal communications. Every element is aligned against</text>
+    <text x="48" y="392" font-weight="400">a strict Swiss grid anchored on Warm Alabaster (<tspan font-family="monospace" font-size="9.5">#F7F5F0</tspan>) and Obsidian Ink (<tspan font-family="monospace" font-size="9.5">#0B0C0E</tspan>).</text>
+
+    <text x="48" y="428" font-weight="400">Typography remains restricted to Instrument Serif for editorial hierarchy and Inter</text>
+    <text x="48" y="446" font-weight="400">for interface clarity. Hairline structural rules must always maintain 18% slate weight</text>
+    <text x="48" y="464" font-weight="400">or 12% ink density. No off-palette hues, neon gradients, or unbounded fills are permitted.</text>
+  </g>
+
+  <!-- Editorial Sign-off Block -->
+  <g class="font-ui">
+    <text x="48" y="524" font-size="10" font-weight="400" fill="#5C6068">Approved by,</text>
+    
+    <!-- Hairline Signature Guide -->
+    <line x1="48" y1="562" x2="200" y2="562" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+    
+    <text x="48" y="578" font-size="10" font-weight="600" fill="#0B0C0E">System Architecture Group</text>
+    <text x="48" y="591" font-size="9" font-weight="400" fill="#5C6068">Qontext Protocol Verification Node</text>
+  </g>
+
+  <!-- ================= FOOTER SECTION ================= -->
+
+  <!-- Footer Hairline Rule -->
+  <line x1="48" y1="764" x2="547" y2="764" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- Footer Technical Data -->
+  <g class="font-ui" font-size="8" fill="#5C6068">
+    <!-- Left: Core Mission & Protocol URL -->
+    <text x="48" y="782" font-weight="500" fill="#0B0C0E">Qontext</text>
+    <text x="84" y="782" font-weight="400">Brand as Software</text>
+    <text x="162" y="782" font-weight="400" fill="rgba(11, 12, 14, 0.3)">|</text>
+    <text x="172" y="782" font-weight="400">https://qontext.ai</text>
+
+    <!-- Center: Signal Vermilion Accent Mark & Security Status -->
+    <circle cx="340" cy="779" r="2.5" fill="#FF4F1F" />
+    <text x="348" y="782" font-weight="500" letter-spacing="0.04em">DETERMINISTIC VERIFICATION PASS</text>
+
+    <!-- Right: Page Matrix & Format Specification -->
+    <text x="547" y="782" text-anchor="end" font-weight="500" letter-spacing="0.04em">FORM-A4 // 595×842 // SHEET 01 OF 01</text>
+  </g>
+</svg></div><figcaption>After: designed by an AI agent from the MCP brand. Brand check score <b>75</b>/100</figcaption></figure></div></section></main></body></html>

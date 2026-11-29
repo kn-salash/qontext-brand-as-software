@@ -1,0 +1,250 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="100%" height="100%">
+  <defs>
+    <style>
+      .font-display {
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-weight: 400;
+        font-style: normal;
+      }
+      .font-body {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      }
+      .font-mono {
+        font-family: ui-monospace, 'JetBrains Mono', monospace;
+      }
+    </style>
+
+    <!-- Studio Floor Soft Shadow Filters -->
+    <filter id="shadow-ambient" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="16" />
+    </filter>
+    <filter id="shadow-contact" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5" />
+    </filter>
+    <filter id="shadow-tight" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="1.5" />
+    </filter>
+
+    <!-- Ceramic Shading Gradients -->
+    <linearGradient id="mug-body" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0B0C0E" />
+      <stop offset="14%" stop-color="#1B1E24" />
+      <stop offset="28%" stop-color="#282C36" />
+      <stop offset="44%" stop-color="#181A20" />
+      <stop offset="72%" stop-color="#0E1013" />
+      <stop offset="100%" stop-color="#0B0C0E" />
+    </linearGradient>
+
+    <linearGradient id="mug-inner" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#20232B" />
+      <stop offset="60%" stop-color="#111317" />
+      <stop offset="100%" stop-color="#0B0C0E" />
+    </linearGradient>
+
+    <linearGradient id="rim-sheen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#262932" />
+      <stop offset="24%" stop-color="#3A3F4C" />
+      <stop offset="48%" stop-color="#1F2228" />
+      <stop offset="100%" stop-color="#121317" />
+    </linearGradient>
+
+    <linearGradient id="handle-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0E1013" />
+      <stop offset="40%" stop-color="#2A2E37" />
+      <stop offset="75%" stop-color="#1A1C22" />
+      <stop offset="100%" stop-color="#0B0C0E" />
+    </linearGradient>
+
+    <linearGradient id="coffee-surface" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1C1410" />
+      <stop offset="50%" stop-color="#120E0C" />
+      <stop offset="100%" stop-color="#0B0A09" />
+    </linearGradient>
+
+    <linearGradient id="pedestal-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F2EFE8" />
+      <stop offset="100%" stop-color="#E7E3D8" />
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas Surface (Warm Alabaster) -->
+  <rect width="800" height="600" fill="#F7F5F0" />
+
+  <!-- Swiss Hairline Architectural Framing Grid -->
+  <rect x="24" y="24" width="752" height="552" fill="none" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+  <line x1="24" y1="84" x2="776" y2="84" stroke="rgba(11, 12, 14, 0.08)" stroke-width="1" />
+  <line x1="24" y1="524" x2="776" y2="524" stroke="rgba(11, 12, 14, 0.08)" stroke-width="1" />
+  <line x1="216" y1="84" x2="216" y2="524" stroke="rgba(11, 12, 14, 0.06)" stroke-width="1" stroke-dasharray="2 4" />
+  <line x1="584" y1="84" x2="584" y2="524" stroke="rgba(11, 12, 14, 0.06)" stroke-width="1" stroke-dasharray="2 4" />
+
+  <!-- Architectural Background Ground Axis -->
+  <line x1="120" y1="446" x2="680" y2="446" stroke="rgba(11, 12, 14, 0.10)" stroke-width="1" />
+
+  <!-- MASTHEAD (Editorial Split Header) -->
+  <g id="masthead">
+    <!-- Brand Mark (log-1 Primary Geometric Glyph) -->
+    <g transform="translate(48, 42) scale(0.5)">
+      <rect x="8" y="8" width="48" height="48" rx="14" fill="#0B0C0E" />
+      <circle cx="30" cy="30" r="12" stroke="#F7F5F0" stroke-width="5" />
+      <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+    </g>
+
+    <text x="86" y="55" class="font-body" font-size="13" font-weight="600" fill="#0B0C0E" letter-spacing="-0.01em">Qontext</text>
+    <text x="144" y="55" class="font-mono" font-size="10" font-weight="400" fill="#5C6068" letter-spacing="0.08em">// ARTIFACT SPECIMEN 001</text>
+    <text x="86" y="70" class="font-body" font-size="10" font-weight="400" fill="#5C6068">Stoneware vessel codified via MCP design tokens</text>
+
+    <!-- Top Right Metadata -->
+    <text x="752" y="52" text-anchor="end" class="font-mono" font-size="9" fill="#FF4F1F" letter-spacing="0.12em">SYSTEM // MCP-VERIFIED</text>
+    <text x="752" y="68" text-anchor="end" class="font-mono" font-size="9.5" fill="#5C6068" letter-spacing="0.04em">TOLERANCE 0.00 • 350 ML</text>
+  </g>
+
+  <!-- LEFT TECHNICAL SPECIFICATION BLOCK -->
+  <g id="left-specs">
+    <text x="48" y="128" class="font-display" font-size="22" fill="#0B0C0E" letter-spacing="-0.025em">Vessel geometry</text>
+    <text x="48" y="148" class="font-body" font-size="11" fill="#5C6068" letter-spacing="-0.01em">Precision architectural cylinder</text>
+
+    <g transform="translate(48, 184)">
+      <text y="0" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">OBJECT SPEC</text>
+      <text y="20" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">Studio Ceramic Mug</text>
+
+      <text y="52" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">GLAZE SURFACE</text>
+      <text y="72" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">Matte Obsidian Ink</text>
+      <text y="88" class="font-mono" font-size="10" fill="#5C6068">#0B0C0E slip finish</text>
+
+      <text y="120" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">DIMENSIONS</text>
+      <text y="140" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">Ø 88mm × H 104mm</text>
+      <text y="156" class="font-mono" font-size="10" fill="#5C6068">Wall thickness 4.5mm</text>
+
+      <text y="188" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">CAPACITY</text>
+      <text y="208" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">12 fl oz / 350 ml</text>
+    </g>
+
+    <!-- Caliper Hairline Guides -->
+    <path d="M 188,206 L 194,206 M 191,206 L 191,446 M 188,446 L 194,446" stroke="rgba(11, 12, 14, 0.25)" stroke-width="1" fill="none" />
+    <text x="183" y="330" text-anchor="middle" transform="rotate(-90 183 330)" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">104 MM</text>
+  </g>
+
+  <!-- RIGHT TECHNICAL ANNOTATION BLOCK -->
+  <g id="right-specs">
+    <text x="612" y="128" class="font-display" font-size="22" fill="#0B0C0E" letter-spacing="-0.025em">Imprint guardrails</text>
+    <text x="612" y="148" class="font-body" font-size="11" fill="#5C6068" letter-spacing="-0.01em">Zero-drift execution</text>
+
+    <g transform="translate(612, 184)">
+      <text y="0" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">PRIMARY MARK</text>
+      <text y="20" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">Inverted Glyph log-2</text>
+      <text y="36" class="font-mono" font-size="10" fill="#5C6068">Light on dark container</text>
+
+      <text y="68" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">SIGNAL ACCENT</text>
+      <text y="88" class="font-body" font-size="11.5" font-weight="500" fill="#FF4F1F">#FF4F1F Vermilion</text>
+      <text y="104" class="font-mono" font-size="10" fill="#5C6068">45° vector stroke</text>
+
+      <text y="136" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">TYPOGRAPHIC SCALE</text>
+      <text y="156" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">Instrument Serif 400</text>
+      <text y="172" class="font-mono" font-size="10" fill="#5C6068">Sentence case anchor</text>
+
+      <text y="204" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.1em">CONTRAST COMPLIANCE</text>
+      <text y="224" class="font-body" font-size="11.5" font-weight="500" fill="#0B0C0E">18.4:1 Pass (AAA)</text>
+    </g>
+
+    <!-- Dimension Callout to Mug Body -->
+    <path d="M 522,298 L 576,298 L 600,268" stroke="rgba(11, 12, 14, 0.2)" stroke-width="1" fill="none" />
+    <circle cx="522" cy="298" r="2" fill="#0B0C0E" />
+  </g>
+
+  <!-- PRODUCT MOCKUP: CERAMIC MUG -->
+  <g id="mug-mockup">
+    <!-- Cast Shadows on Pedestal Ground -->
+    <ellipse cx="396" cy="454" rx="145" ry="19" fill="rgba(11, 12, 14, 0.12)" filter="url(#shadow-ambient)" />
+    <ellipse cx="396" cy="448" rx="108" ry="10" fill="rgba(11, 12, 14, 0.24)" filter="url(#shadow-contact)" />
+    <ellipse cx="394" cy="445" rx="88" ry="4.5" fill="rgba(11, 12, 14, 0.42)" filter="url(#shadow-tight)" />
+
+    <!-- Handle (Positioned on the Right Side) -->
+    <g id="mug-handle">
+      <!-- Outer Handle Mass -->
+      <path d="M 488,242 C 564,242 578,280 578,326 C 578,372 562,408 488,408" fill="none" stroke="url(#handle-grad)" stroke-width="22" stroke-linecap="round" />
+      <!-- Handle Top Specular Highlight -->
+      <path d="M 494,236 C 556,236 568,272 568,318" fill="none" stroke="rgba(247, 245, 240, 0.22)" stroke-width="2" stroke-linecap="round" />
+      <!-- Handle Contact Occlusion -->
+      <ellipse cx="490" cy="242" rx="4" ry="10" fill="rgba(11, 12, 14, 0.6)" />
+      <ellipse cx="490" cy="408" rx="4" ry="10" fill="rgba(11, 12, 14, 0.6)" />
+    </g>
+
+    <!-- Main Cylindrical Vessel Body -->
+    <g id="mug-vessel">
+      <!-- Outer Silhouette -->
+      <path d="M 296,206 
+               L 296,426 
+               C 296,440.36 340.77,452 396,452 
+               C 451.23,452 496,440.36 496,426 
+               L 496,206 Z" fill="url(#mug-body)" />
+
+      <!-- Subtle Base Rim Chamfer -->
+      <path d="M 297,422 C 320,442 472,442 495,422 C 485,446 307,446 297,422 Z" fill="#070809" opacity="0.6" />
+
+      <!-- Top Opening & Inner Cup Depth -->
+      <ellipse cx="396" cy="206" rx="100" ry="26" fill="url(#rim-sheen)" />
+      <ellipse cx="396" cy="208" rx="93" ry="22" fill="url(#mug-inner)" />
+
+      <!-- Liquid (Fresh Espresso Anchor) -->
+      <ellipse cx="396" cy="220" rx="88" ry="18" fill="url(#coffee-surface)" />
+      <path d="M 335,220 C 355,214 437,214 457,220 C 435,224 355,224 335,220 Z" fill="rgba(247, 245, 240, 0.08)" />
+
+      <!-- Tactile Vertical Reflection Hairlines (Matte Ceramic Sheen) -->
+      <line x1="332" y1="230" x2="332" y2="432" stroke="rgba(247, 245, 240, 0.07)" stroke-width="1.5" />
+      <line x1="352" y1="232" x2="352" y2="436" stroke="rgba(247, 245, 240, 0.14)" stroke-width="3" />
+      <line x1="356" y1="232" x2="356" y2="436" stroke="rgba(247, 245, 240, 0.06)" stroke-width="1" />
+    </g>
+
+    <!-- PRINTED GRAPHIC ON MUG -->
+    <g id="mug-print" transform="translate(396, 332)">
+      <!-- Eyebrow Monospace Annotation (Accent vermilion) -->
+      <text x="0" y="-72" text-anchor="middle" class="font-mono" font-size="8.5" fill="#FF4F1F" letter-spacing="0.18em">MCP // BRAND ARTIFACT</text>
+
+      <!-- BRAND MARK: Inverted Monograph Mark (log-2 from Brand Context) -->
+      <!-- Placed directly at exact aspect ratio (1:1) with solid #F7F5F0 plate & #FF4F1F signal tail -->
+      <g transform="translate(-24, -60) scale(0.75)">
+        <rect x="8" y="8" width="48" height="48" rx="14" fill="#F7F5F0" stroke="#262930" stroke-width="2" />
+        <circle cx="30" cy="30" r="12" stroke="#0B0C0E" stroke-width="5" />
+        <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+      </g>
+
+      <!-- ON-VOICE STATEMENT (Voice Pillar: Opinionated Taste) -->
+      <!-- Rule: Instrument Serif, weight 400, strictly Sentence Case, never ALL CAPS or bold -->
+      <text x="0" y="16" text-anchor="middle" class="font-display" font-size="20" fill="#F7F5F0" letter-spacing="-0.025em">Taste is the differentiator</text>
+      <text x="0" y="38" text-anchor="middle" class="font-display" font-size="15" fill="#D3CFCA" letter-spacing="-0.02em">when anyone can generate volume.</text>
+
+      <!-- Technical Micro Footnote on Cup Body -->
+      <line x1="-36" y1="56" x2="36" y2="56" stroke="rgba(247, 245, 240, 0.18)" stroke-width="1" />
+      <text x="0" y="68" text-anchor="middle" class="font-mono" font-size="7.5" fill="#5C6068" letter-spacing="0.14em">QONTEXT.AI • SPEC 2.4</text>
+    </g>
+  </g>
+
+  <!-- FOOTER / AUDIT BAR -->
+  <g id="footer-system-audit">
+    <!-- Active Color Token Swatches -->
+    <g transform="translate(48, 542)">
+      <!-- Swatch 1: Obsidian Ink -->
+      <rect x="0" y="0" width="14" height="14" rx="3" fill="#0B0C0E" stroke="rgba(11, 12, 14, 0.2)" stroke-width="1" />
+      <text x="20" y="11" class="font-mono" font-size="9" fill="#0B0C0E" font-weight="500">#0B0C0E</text>
+      <text x="76" y="11" class="font-body" font-size="9" fill="#5C6068">Obsidian Ink</text>
+
+      <!-- Swatch 2: Warm Alabaster -->
+      <rect x="156" y="0" width="14" height="14" rx="3" fill="#F7F5F0" stroke="rgba(11, 12, 14, 0.2)" stroke-width="1" />
+      <text x="176" y="11" class="font-mono" font-size="9" fill="#0B0C0E" font-weight="500">#F7F5F0</text>
+      <text x="232" y="11" class="font-body" font-size="9" fill="#5C6068">Warm Alabaster</text>
+
+      <!-- Swatch 3: Graphite Slate -->
+      <rect x="326" y="0" width="14" height="14" rx="3" fill="#5C6068" stroke="rgba(11, 12, 14, 0.2)" stroke-width="1" />
+      <text x="346" y="11" class="font-mono" font-size="9" fill="#0B0C0E" font-weight="500">#5C6068</text>
+      <text x="402" y="11" class="font-body" font-size="9" fill="#5C6068">Graphite Slate</text>
+
+      <!-- Swatch 4: Signal Vermilion -->
+      <rect x="490" y="0" width="14" height="14" rx="3" fill="#FF4F1F" />
+      <text x="510" y="11" class="font-mono" font-size="9" fill="#0B0C0E" font-weight="500">#FF4F1F</text>
+      <text x="566" y="11" class="font-body" font-size="9" fill="#5C6068">Signal Vector</text>
+    </g>
+
+    <!-- MCP Server URI Reference -->
+    <text x="752" y="553" text-anchor="end" class="font-mono" font-size="9" fill="#5C6068" letter-spacing="0.05em">qontext://brand/qontext-ai/system</text>
+  </g>
+</svg>

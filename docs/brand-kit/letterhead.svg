@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="595" height="842">
+  <defs>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;display=swap');
+      
+      .font-display {
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-weight: 400;
+      }
+      .font-ui {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas Surface: Warm Alabaster -->
+  <rect width="595" height="842" fill="#F7F5F0" />
+
+  <!-- Outer Architectural Framing & Corner Crosshairs -->
+  <g stroke="rgba(11, 12, 14, 0.12)" stroke-width="1">
+    <!-- Top-Left Crop / Registration -->
+    <path d="M 40 48 L 48 48 M 48 40 L 48 48" />
+    <!-- Top-Right Crop / Registration -->
+    <path d="M 555 48 L 547 48 M 547 40 L 547 48" />
+    <!-- Bottom-Left Crop / Registration -->
+    <path d="M 40 794 L 48 794 M 48 802 L 48 794" />
+    <!-- Bottom-Right Crop / Registration -->
+    <path d="M 555 794 L 547 794 M 547 802 L 547 794" />
+  </g>
+
+  <!-- ================= HEADER SECTION ================= -->
+  
+  <!-- Primary Mark (Dark on Light variant) -->
+  <!-- Scaled from 64x64 to 36x36; maintaining strict 1:1 aspect ratio and clearspace -->
+  <g transform="translate(48, 48) scale(0.5625)" fill="none">
+    <rect x="8" y="8" width="48" height="48" rx="14" fill="#0B0C0E" />
+    <circle cx="30" cy="30" r="12" stroke="#F7F5F0" stroke-width="5" />
+    <path d="M39 39L49 49" stroke="#FF4F1F" stroke-width="5" stroke-linecap="round" />
+  </g>
+
+  <!-- Brand Wordmark & Department Identifier -->
+  <text x="96" y="66" class="font-ui" font-size="14" font-weight="600" letter-spacing="-0.015em" fill="#0B0C0E">Qontext</text>
+  <text x="96" y="79" class="font-ui" font-size="8.5" font-weight="500" letter-spacing="0.04em" fill="#5C6068">BRAND SYSTEM SPECIFICATION</text>
+
+  <!-- Address Line Placeholder / Metadata Block (Right-aligned) -->
+  <g class="font-ui" font-size="8.5" fill="#5C6068" text-anchor="end">
+    <text x="547" y="58" font-weight="500" fill="#0B0C0E">Qontext Systems, Inc.</text>
+    <text x="547" y="70" font-weight="400">548 Market Street, Suite 3400</text>
+    <text x="547" y="82" font-weight="400">San Francisco, CA 94104</text>
+    <text x="547" y="94" font-weight="400" letter-spacing="0.02em">mcp://brand/qontext-ai/system</text>
+  </g>
+
+  <!-- Header Rule (1px hairline border at 12% opacity) -->
+  <line x1="48" y1="108" x2="547" y2="108" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- ================= CORRESPONDENCE METADATA ================= -->
+
+  <!-- Technical Meta Row -->
+  <g class="font-ui" font-size="8.5">
+    <!-- Meta Column 1: Date -->
+    <text x="48" y="132" font-weight="500" letter-spacing="0.05em" fill="#5C6068">DATE</text>
+    <text x="48" y="146" font-weight="400" fill="#0B0C0E">October 24, 2024</text>
+
+    <!-- Meta Column 2: Document Index -->
+    <text x="170" y="132" font-weight="500" letter-spacing="0.05em" fill="#5C6068">DOCUMENT REF</text>
+    <text x="170" y="146" font-weight="400" fill="#0B0C0E">QNX-MEMO-2024/V2</text>
+
+    <!-- Meta Column 3: Recipient Information -->
+    <text x="320" y="132" font-weight="500" letter-spacing="0.05em" fill="#5C6068">RECIPIENT SPECIFICATION</text>
+    <text x="320" y="146" font-weight="600" fill="#0B0C0E">Design Engineering &amp; Autonomous Agents</text>
+    <text x="320" y="159" font-weight="400" fill="#5C6068">Anthropic / Cursor / Gemini MCP Nodes</text>
+  </g>
+
+  <!-- Secondary Hairline Divider -->
+  <line x1="48" y1="176" x2="547" y2="176" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- ================= EDITORIAL CONTENT AREA ================= -->
+
+  <!-- Monospace Eyebrow Badge -->
+  <text x="48" y="210" class="font-ui" font-size="8.5" font-weight="600" letter-spacing="0.08em" fill="#5C6068">SYSTEM DIRECTIVE // ARCHITECTURAL CLARITY</text>
+
+  <!-- Display Headline: Instrument Serif, 400 weight, Sentence Case, Tight Tracking -->
+  <text x="48" y="244" class="font-display" font-size="30" letter-spacing="-0.025em" fill="#0B0C0E">
+    Taste codified for every agent you run.
+  </text>
+
+  <!-- Editorial Body Text: Inter, 400/500 weight, 55ch-70ch line width, high-contrast reading -->
+  <g class="font-ui" font-size="10.5" fill="#0B0C0E" letter-spacing="-0.01em">
+    <text x="48" y="284" font-weight="400">A living brand system must execute with mathematical precision. When autonomous</text>
+    <text x="48" y="302" font-weight="400">agents generate interfaces, design documentation, and engineering collateral, they</text>
+    <text x="48" y="320" font-weight="400">require concrete token constraints rather than interpretive marketing guidelines.</text>
+
+    <text x="48" y="356" font-weight="400">This letterhead establishes the spatial cadence, typographic scale, and high-contrast</text>
+    <text x="48" y="374" font-weight="400">discipline required for formal communications. Every element is aligned against</text>
+    <text x="48" y="392" font-weight="400">a strict Swiss grid anchored on Warm Alabaster (<tspan font-family="monospace" font-size="9.5">#F7F5F0</tspan>) and Obsidian Ink (<tspan font-family="monospace" font-size="9.5">#0B0C0E</tspan>).</text>
+
+    <text x="48" y="428" font-weight="400">Typography remains restricted to Instrument Serif for editorial hierarchy and Inter</text>
+    <text x="48" y="446" font-weight="400">for interface clarity. Hairline structural rules must always maintain 18% slate weight</text>
+    <text x="48" y="464" font-weight="400">or 12% ink density. No off-palette hues, neon gradients, or unbounded fills are permitted.</text>
+  </g>
+
+  <!-- Editorial Sign-off Block -->
+  <g class="font-ui">
+    <text x="48" y="524" font-size="10" font-weight="400" fill="#5C6068">Approved by,</text>
+    
+    <!-- Hairline Signature Guide -->
+    <line x1="48" y1="562" x2="200" y2="562" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+    
+    <text x="48" y="578" font-size="10" font-weight="600" fill="#0B0C0E">System Architecture Group</text>
+    <text x="48" y="591" font-size="9" font-weight="400" fill="#5C6068">Qontext Protocol Verification Node</text>
+  </g>
+
+  <!-- ================= FOOTER SECTION ================= -->
+
+  <!-- Footer Hairline Rule -->
+  <line x1="48" y1="764" x2="547" y2="764" stroke="rgba(11, 12, 14, 0.12)" stroke-width="1" />
+
+  <!-- Footer Technical Data -->
+  <g class="font-ui" font-size="8" fill="#5C6068">
+    <!-- Left: Core Mission & Protocol URL -->
+    <text x="48" y="782" font-weight="500" fill="#0B0C0E">Qontext</text>
+    <text x="84" y="782" font-weight="400">Brand as Software</text>
+    <text x="162" y="782" font-weight="400" fill="rgba(11, 12, 14, 0.3)">|</text>
+    <text x="172" y="782" font-weight="400">https://qontext.ai</text>
+
+    <!-- Center: Signal Vermilion Accent Mark & Security Status -->
+    <circle cx="340" cy="779" r="2.5" fill="#FF4F1F" />
+    <text x="348" y="782" font-weight="500" letter-spacing="0.04em">DETERMINISTIC VERIFICATION PASS</text>
+
+    <!-- Right: Page Matrix & Format Specification -->
+    <text x="547" y="782" text-anchor="end" font-weight="500" letter-spacing="0.04em">FORM-A4 // 595×842 // SHEET 01 OF 01</text>
+  </g>
+</svg>
